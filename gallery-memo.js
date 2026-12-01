@@ -590,7 +590,8 @@ function selectGroup(groupId, photoId = null) {
   if (!group) return;
   state.activeGroupId = groupId;
   state.activePhotoId = photoId || group.photos[0]?.id || null;
-  state.inspectorPreview = 'original';
+  const selectedPhoto = group.photos.find((photo) => photo.id === state.activePhotoId);
+  state.inspectorPreview = selectedPhoto?.role === 'subject' && group.corrected && group.correctedSrc ? 'corrected' : 'original';
   state.saveReview = false;
   renderOrganizer();
 }

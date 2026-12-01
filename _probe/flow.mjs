@@ -221,7 +221,9 @@ assert.ok((await page.locator('.inspector-preview img').getAttribute('src')).sta
 assert.equal(await page.locator('[data-preview-mode="corrected"]').getAttribute('class'), 'is-active');
 await page.locator('[data-preview-mode="original"]').click();
 assert.equal(await page.locator('[data-preview-mode="original"]').getAttribute('class'), 'is-active');
-await page.locator('[data-preview-mode="corrected"]').click();
+await page.locator('[data-open-group="A–03"]').click();
+await page.locator('[data-photo-id="A–01-P1"]').click();
+assert.equal(await page.locator('[data-preview-mode="corrected"]').getAttribute('class'), 'is-active');
 await page.screenshot({ path: join(SHOTS, 'desktop-10-correction-comparison.png') });
 const savedHandleStyle = await firstHandle.getAttribute('style');
 await page.locator('#correctButton').click();
