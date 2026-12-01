@@ -38,7 +38,8 @@ npm run probe
 
 ## Git 提交署名
 
-- 保持实际项目所有者 `isalicema` 为 commit author，不篡改历史提交。
+- 保持实际项目所有者 `isalicema` 为 commit author；新提交使用 `47548794+isalicema@users.noreply.github.com`，不再向历史外新增真实 Gmail 地址。
+- 项目打磨完成前保持私有，计划开源后再转为公开；既有历史不重写。
 - Kimi Code 参与完成的新提交，在 commit message 末尾添加：
   `Co-authored-by: Kimi Agent <317908118+kimi-agent-bot@users.noreply.github.com>`
 - 该地址对应 GitHub 账号 [`kimi-agent-bot`](https://github.com/kimi-agent-bot)，用户 ID 为 `317908118`。
