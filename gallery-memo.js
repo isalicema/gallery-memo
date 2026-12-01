@@ -482,7 +482,7 @@ function groupStatus(group) {
 }
 
 function renderOrganizer() {
-  const photoCount = state.groups.reduce((sum, group) => sum + group.photos.length, 0);
+  const photoCount = new Set(state.groups.flatMap((group) => group.photos.map((photo) => photo.sourcePhotoId || photo.id))).size;
   $('#photoStepCount').textContent = `${photoCount} 张照片`;
   $('#batchSummary').textContent = `${photoCount} 张照片 → ${state.groups.length} 件作品`;
   $('#mergeButton').disabled = state.selectedGroups.size < 2;
@@ -503,6 +503,7 @@ function renderOrganizer() {
             <span class="group-id">${group.id}</span>
             <span class="group-time">${group.photos[0]?.time || '—'} — ${group.photos.at(-1)?.time || '—'}</span>
             ${group.corrected ? '<span class="corrected-flag">已校正</span>' : ''}
+            ${group.photos.some((photo) => photo.sharedSource) ? '<span class="shared-flag">同图复用</span>' : ''}
             <span class="group-status ${status.complete ? '' : 'incomplete'}">${group.photos.length} 张 · ${status.text}</span>
           </button>
         </div>
@@ -579,7 +580,7 @@ function renderInspector() {
       <span class="field-label">主要用途</span>
       <div class="role-switch">${['subject', 'context', 'label', 'extra'].map((role) => `<button data-role="${role}" class="${photo.role === role ? 'is-active' : ''}">${ROLE_LABELS[role].replace('作品', '').replace('现场', '')}</button>`).join('')}</div>
       <label class="label-presence"><input type="checkbox" id="containsLabel" ${photoHasLabel(photo) ? 'checked' : ''}><span><strong>这张照片包含展签</strong><small>不改变主要用途，可直接用于 OCR</small></span></label>
-      <div class="photo-actions"><span class="field-label" style="margin:0">${photo.time}</span>${group.photos.length > 1 ? '<button class="text-button" id="splitPhotoButton">拆为独立作品</button>' : ''}</div>
+      <div class="photo-actions"><span class="field-label" style="margin:0">${photo.time}</span><span class="photo-action-links"><button class="text-button" id="addLinkedWorkButton">一图多作</button>${group.photos.length > 1 ? '<button class="text-button" id="splitPhotoButton">拆为独立作品</button>' : ''}</span></div>
     </div>
     <div class="ocr-block">${ocrContent}</div>`;
 }
@@ -630,6 +631,46 @@ function splitActivePhoto() {
   renderOrganizer();
   schedulePersistence();
   showToast(`${photo.id} 已拆为 ${id}，可重新指定作品关系`);
+}
+
+function addLinkedWork() {
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  const photo = group?.photos.find((item) => item.id === state.activePhotoId);
+  if (!group || !photo) return;
+  const sourcePhotoId = photo.sourcePhotoId || photo.id;
+  const linked = structuredClone(photo);
+  const linkCount = state.groups.flatMap((item) => item.photos).filter((item) => item.sourcePhotoId === sourcePhotoId).length + 1;
+  linked.id = `${sourcePhotoId}-S${linkCount}`;
+  linked.sourcePhotoId = sourcePhotoId;
+  linked.sharedSource = true;
+  linked.role = 'subject';
+  linked.points = null;
+  linked.framePoints = null;
+  linked.includeFrame = false;
+  delete linked.savedPoints;
+  delete linked.correctionFrames;
+  delete linked.autoFrames;
+  const numericIds = state.groups.map((item) => Number(item.id.replace(/\D/g, '')) || 0);
+  const id = `A–${String(Math.max(0, ...numericIds) + 1).padStart(2, '0')}`;
+  state.groups.splice(state.groups.indexOf(group) + 1, 0, {
+    id,
+    workId: null,
+    photos: [linked],
+    metadata: { ...group.metadata },
+    ocrDone: group.ocrDone,
+    corrected: false,
+    correctedSrc: null,
+    correctedAssetId: null,
+  });
+  state.activeGroupId = id;
+  state.activePhotoId = linked.id;
+  state.selectedPhotos.clear();
+  state.lastSelectedPhoto = null;
+  state.saveReview = false;
+  state.inspectorPreview = 'original';
+  renderOrganizer();
+  schedulePersistence();
+  openCorrection();
 }
 
 async function handleFiles(files) {
@@ -732,7 +773,7 @@ function splitChosenPhotos() {
     corrected: false,
     correctedSrc: null,
   };
-  state.groups.splice(Math.min(insertAfter, state.groups.length), 0, newGroup);
+  state.groups.splice(Math.min(insertAfter + 1, state.groups.length), 0, newGroup);
   state.selectedPhotos.clear();
   state.lastSelectedPhoto = null;
   state.activeGroupId = id;
@@ -1337,6 +1378,7 @@ inspector.addEventListener('click', async (event) => {
     state.inspectorPreview = previewMode.dataset.previewMode;
     renderInspector();
   }
+  if (event.target.closest('#addLinkedWorkButton')) addLinkedWork();
   if (event.target.closest('#splitPhotoButton')) splitActivePhoto();
   if (event.target.closest('#ocrButton')) {
     const group = state.groups.find((item) => item.id === state.activeGroupId);

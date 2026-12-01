@@ -301,7 +301,10 @@ h1, h2, h3, p { margin-top: 0; }
 .label-presence input { margin: 2px 0 0; accent-color: var(--accent); }
 .label-presence strong { display: block; font-size: 9px; font-weight: 500; }
 .label-presence small { display: block; margin-top: 4px; color: var(--ink-faint); font-size: 8px; line-height: 1.5; }
-.photo-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+.photo-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; }
+.photo-action-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.photo-action-links .text-button { font-size: 8px; }
+.shared-flag { padding: 3px 6px; color: var(--accent-dark); background: #efe0d7; font-size: 8px; white-space: nowrap; }
 .photo-actions .text-button { color: var(--ink-soft); font-size: 9px; }
 .ocr-block { margin: 0 13px 13px; padding: 13px; border: 1px dashed var(--line-dark); background: #efede6; }
 .ocr-intro { display: flex; gap: 10px; align-items: flex-start; }
