@@ -1,0 +1,300 @@
+import { chromium } from 'playwright-core';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+
+const SHOTS = fileURLToPath(new URL('../shots/', import.meta.url));
+const BASE = process.argv[2] || 'http://127.0.0.1:4174';
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const errors = [];
+const checks = [];
+
+function watch(page) {
+  page.on('pageerror', (error) => errors.push(String(error)));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+}
+
+async function makePage(viewport, mobile = false) {
+  const page = await browser.newPage({ viewport, isMobile: mobile, hasTouch: mobile });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+  watch(page);
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  return page;
+}
+
+function pass(name) {
+  checks.push(name);
+  console.log(`PASS ${name}`);
+}
+
+const page = await makePage({ width: 1440, height: 1000 });
+assert.equal(await page.locator('.artwork-card').count(), 6);
+await page.screenshot({ path: join(SHOTS, 'desktop-01-library.png'), fullPage: true });
+pass('作品库默认呈现 6 件作品');
+
+await page.locator('#searchInput').fill('莫奈');
+assert.equal(await page.locator('.artwork-card').count(), 4);
+await page.locator('#searchInput').fill('');
+await page.locator('[data-filter="gogh"]').click();
+assert.equal(await page.locator('.artwork-card').count(), 2);
+await page.locator('[data-filter="all"]').click();
+await page.locator('[data-density="2"]').click();
+assert.equal(await page.locator('#artworkGrid.density-2').count(), 1);
+await page.waitForFunction(() => [...document.querySelectorAll('.artwork-card')].every((card) => card.style.getPropertyValue('--row-span')));
+const masonryHeights = await page.locator('.artwork-image-wrap').evaluateAll((elements) => elements.map((element) => Math.round(element.getBoundingClientRect().height)));
+assert.ok(new Set(masonryHeights).size > 1);
+await page.waitForTimeout(700);
+await page.screenshot({ path: join(SHOTS, 'desktop-08-masonry.png'), fullPage: true });
+await page.locator('[data-density="3"]').click();
+const uniformHeights = await page.locator('.artwork-image-wrap').evaluateAll((elements) => elements.map((element) => Math.round(element.getBoundingClientRect().height)));
+assert.equal(new Set(uniformHeights).size, 1);
+pass('搜索、筛选、两列原比例错落与三列统一高度可用');
+
+const downloadPromise = page.waitForEvent('download');
+await page.locator('#exportButton').click();
+const download = await downloadPromise;
+assert.equal(download.suggestedFilename(), 'gallery-memo-demo-archive.json');
+pass('档案元数据可以导出');
+
+await page.locator('[data-work-id="W-003"]').click();
+await page.locator('#detailDialog').waitFor({ state: 'visible' });
+const numberTopBefore = await page.locator('.detail-visual-number').evaluate((element) => element.getBoundingClientRect().top);
+const desktopDetailBox = await page.locator('.detail-visual').boundingBox();
+await page.mouse.move(desktopDetailBox.x + desktopDetailBox.width / 2, desktopDetailBox.y + Math.min(300, desktopDetailBox.height / 2));
+const desktopBackgroundScroll = await page.evaluate(() => window.scrollY);
+await page.mouse.wheel(0, 500);
+await page.waitForTimeout(250);
+assert.ok(await page.locator('.detail-main').evaluate((element) => element.scrollTop > 0));
+assert.equal(await page.evaluate(() => window.scrollY), desktopBackgroundScroll);
+assert.ok(await page.locator('.detail-visual-number').evaluate((element) => element.getBoundingClientRect().top) < numberTopBefore);
+await page.locator('.detail-main').evaluate((element) => { element.scrollTop = element.scrollHeight; });
+await page.waitForTimeout(200);
+const bottomMetrics = await page.evaluate(() => {
+  const main = document.querySelector('.detail-main');
+  const visual = document.querySelector('.detail-visual').getBoundingClientRect();
+  const image = document.querySelector('.detail-artboard > img').getBoundingClientRect();
+  const number = document.querySelector('.detail-visual-number').getBoundingClientRect();
+  return {
+    horizontalOverflow: main.scrollWidth - main.clientWidth,
+    imageBottom: image.bottom,
+    numberTop: number.top,
+    numberBottom: number.bottom,
+    visualBottom: visual.bottom,
+    mainBottom: main.getBoundingClientRect().bottom,
+  };
+});
+assert.ok(bottomMetrics.horizontalOverflow <= 1);
+assert.ok(bottomMetrics.imageBottom <= bottomMetrics.numberTop);
+assert.ok(bottomMetrics.numberBottom < bottomMetrics.visualBottom);
+assert.ok(bottomMetrics.visualBottom - bottomMetrics.imageBottom >= 70);
+assert.ok(Math.abs(bottomMetrics.visualBottom - bottomMetrics.mainBottom) <= 2);
+await page.screenshot({ path: join(SHOTS, 'desktop-09-portrait-scroll.png') });
+await page.locator('[data-detail-close]').first().click();
+await page.locator('[data-work-id="W-001"]').click();
+await page.locator('#detailDialog').waitFor({ state: 'visible' });
+await page.locator('[data-detail-tab="evidence"]').click();
+assert.ok(await page.locator('.evidence-item').count() >= 1);
+await page.screenshot({ path: join(SHOTS, 'desktop-02-evidence.png') });
+await page.locator('[data-zen]').last().click();
+assert.equal(await page.locator('.detail-shell.is-zen').count(), 1);
+await page.locator('.zen-exit').click();
+await page.locator('[data-detail-close]').first().click();
+pass('桌面图片区滚动、作品详情、现场证据与欣赏模式可用');
+
+await page.locator('.library-header [data-action="organizer"]').click();
+await page.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });
+assert.equal(await page.locator('.work-group').count(), 4);
+assert.equal(await page.locator('.evidence-photo').count(), 9);
+await page.waitForTimeout(2700);
+await page.screenshot({ path: join(SHOTS, 'desktop-03-organizer.png'), fullPage: true });
+pass('演示批次按时间形成 4 组、9 张照片');
+
+await page.locator('[data-photo-id="A–01-P3"]').click();
+await page.locator('#ocrButton').click();
+await page.locator('[data-ocr-field="artist"]').waitFor({ state: 'visible' });
+assert.equal(await page.locator('[data-ocr-field="artist"]').inputValue(), '克劳德·莫奈');
+await page.locator('[data-ocr-field="title"]').fill('睡莲 · 1906');
+pass('模拟 OCR 回填与字段编辑可用');
+
+await page.locator('[data-photo-id="A–02-P2"]').click();
+await page.locator('#splitPhotoButton').click();
+assert.equal(await page.locator('.work-group').count(), 5);
+await page.locator('[data-select-group="A–02"]').check();
+await page.locator('[data-select-group="A–05"]').check();
+await page.locator('#mergeButton').click();
+assert.equal(await page.locator('.work-group').count(), 4);
+pass('照片拆分为新作品、分组合并可逆');
+
+await page.locator('[data-open-group="A–01"]').click();
+await page.locator('#correctButton').click();
+await page.locator('#correctionDialog').waitFor({ state: 'visible' });
+await page.locator('#correctionImage').evaluate((image) => image.decode());
+const firstHandle = page.locator('[data-corner="0"]');
+const before = await firstHandle.getAttribute('style');
+const bounds = await firstHandle.boundingBox();
+await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+await page.mouse.down();
+await page.mouse.move(bounds.x + bounds.width / 2 + 13, bounds.y + bounds.height / 2 + 9, { steps: 5 });
+await page.mouse.up();
+assert.notEqual(await firstHandle.getAttribute('style'), before);
+await page.locator('#resetPoints').click();
+await page.screenshot({ path: join(SHOTS, 'desktop-04-correction.png') });
+await page.locator('#applyCorrection').click();
+await page.locator('#correctionDialog').waitFor({ state: 'hidden', timeout: 30000 });
+assert.equal(await page.locator('[data-group="A–01"] .corrected-flag').count(), 1);
+pass('四点拖动、重置与实际透视校正可用');
+
+await page.locator('#saveWorksButton').click();
+await page.locator('#libraryView').waitFor({ state: 'visible' });
+assert.equal(await page.locator('.artwork-card').count(), 10);
+assert.ok((await page.locator('[data-work-id="W-007"] img').getAttribute('src')).startsWith('data:image/jpeg'));
+await page.locator('[data-work-id="W-007"]').click();
+await page.locator('[data-detail-tab="evidence"]').click();
+assert.equal(await page.locator('.evidence-item').count(), 3);
+await page.screenshot({ path: join(SHOTS, 'desktop-05-corrected-work.png') });
+await page.locator('[data-detail-close]').first().click();
+await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+await page.waitForTimeout(2800);
+await page.screenshot({ path: join(SHOTS, 'desktop-06-library-after-save.png'), fullPage: true });
+pass('校正作品入库后保留干净主体与三张现场证据');
+
+await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await page.reload({ waitUntil: 'networkidle' });
+await page.waitForFunction(() => document.querySelectorAll('.artwork-card').length === 10);
+await page.locator('[data-work-id="W-007"]').click();
+assert.equal(await page.locator('.detail-info h2').textContent(), '睡莲 · 1906');
+await page.locator('[data-detail-tab="evidence"]').click();
+assert.equal(await page.locator('.evidence-item').count(), 3);
+assert.ok((await page.locator('.detail-visual img').getAttribute('src')).startsWith('blob:'));
+await page.locator('[data-detail-close]').first().click();
+pass('刷新后恢复作品、OCR修改、处理图与现场证据');
+
+const uploadPage = await makePage({ width: 1280, height: 900 });
+await uploadPage.locator('.library-header [data-action="organizer"]').click();
+await uploadPage.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });
+await uploadPage.locator('#fileInput').setInputFiles([
+  fileURLToPath(new URL('../assets/the-bedroom.jpg', import.meta.url)),
+  fileURLToPath(new URL('../assets/water-lilies.jpg', import.meta.url)),
+]);
+await uploadPage.locator('#batchSummary').filter({ hasText: '2 张照片' }).waitFor();
+assert.equal(await uploadPage.locator('.photo-role.unassigned').count(), 2);
+await uploadPage.locator('.evidence-photo').first().click();
+await uploadPage.locator('[data-role="subject"]').click();
+await uploadPage.locator('.evidence-photo').nth(1).click();
+await uploadPage.locator('[data-role="label"]').click();
+assert.equal(await uploadPage.locator('.group-status').filter({ hasText: '证据完整' }).count(), 1);
+pass('真实文件导入与手动角色指定可用');
+await uploadPage.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await uploadPage.reload({ waitUntil: 'networkidle' });
+await uploadPage.locator('.library-header [data-action="organizer"]').click();
+await uploadPage.locator('.evidence-photo').first().waitFor({ state: 'visible' });
+assert.equal(await uploadPage.locator('.evidence-photo').count(), 2);
+assert.equal(await uploadPage.locator('.photo-role').filter({ hasText: '作品主体' }).count(), 1);
+assert.equal(await uploadPage.locator('.photo-role').filter({ hasText: '展签' }).count(), 1);
+assert.ok((await uploadPage.locator('.evidence-photo img').first().getAttribute('src')).startsWith('blob:'));
+pass('刷新后恢复本地文件Blob、分组与照片角色');
+await uploadPage.close();
+
+const fallbackPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+await fallbackPage.addInitScript(() => {
+  if (navigator.storage) Object.defineProperty(navigator.storage, 'getDirectory', { value: undefined, configurable: true });
+});
+const fallbackCdp = await fallbackPage.context().newCDPSession(fallbackPage);
+await fallbackCdp.send('Network.setCacheDisabled', { cacheDisabled: true });
+watch(fallbackPage);
+await fallbackPage.goto(BASE, { waitUntil: 'networkidle' });
+await fallbackPage.locator('.library-header [data-action="organizer"]').click();
+await fallbackPage.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });
+await fallbackPage.locator('#fileInput').setInputFiles(fileURLToPath(new URL('../assets/the-bedroom.jpg', import.meta.url)));
+await fallbackPage.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await fallbackPage.reload({ waitUntil: 'networkidle' });
+await fallbackPage.locator('.library-header [data-action="organizer"]').click();
+await fallbackPage.locator('.evidence-photo').first().waitFor({ state: 'visible' });
+assert.equal(await fallbackPage.locator('.evidence-photo').count(), 1);
+assert.ok((await fallbackPage.locator('.evidence-photo img').getAttribute('src')).startsWith('blob:'));
+pass('OPFS不可用时通过IndexedDB保存并恢复图片');
+await fallbackPage.close();
+
+const longPage = await makePage({ width: 1440, height: 900 });
+await longPage.evaluate(async () => {
+  const { state, renderLibrary } = await import('./gallery-memo.js');
+  const seeds = state.works.slice(0, 6);
+  for (let index = 6; index < 120; index += 1) {
+    const seed = seeds[index % seeds.length];
+    state.works.push({ ...seed, id: `W-${String(index + 1).padStart(3, '0')}` });
+  }
+  renderLibrary();
+});
+assert.equal(await longPage.locator('.artwork-card').count(), 30);
+for (let attempt = 0; attempt < 8; attempt += 1) {
+  if (await longPage.locator('.artwork-card').count() === 100) break;
+  await longPage.locator('#scrollSentinel').evaluate((element) => element.scrollIntoView({ block: 'end', behavior: 'instant' }));
+  await longPage.waitForTimeout(350);
+}
+assert.equal(await longPage.locator('.artwork-card').count(), 100);
+await longPage.locator('#collectionPagination').waitFor({ state: 'visible' });
+await longPage.locator('#collectionPagination').scrollIntoViewIfNeeded();
+await longPage.waitForTimeout(900);
+await longPage.screenshot({ path: join(SHOTS, 'desktop-07-pagination.png') });
+await longPage.locator('#nextPage').click();
+assert.equal(await longPage.locator('.artwork-card').count(), 20);
+assert.equal(await longPage.locator('[data-work-id="W-101"]').count(), 1);
+await longPage.locator('#previousPage').click();
+assert.equal(await longPage.locator('.artwork-card').count(), 30);
+assert.equal(await longPage.locator('[data-work-id="W-001"]').count(), 1);
+await longPage.locator('[data-density="2"]').click();
+for (let attempt = 0; attempt < 4 && await longPage.locator('.artwork-card').count() < 54; attempt += 1) {
+  await longPage.locator('#scrollSentinel').evaluate((element) => element.scrollIntoView({ block: 'end', behavior: 'instant' }));
+  await longPage.mouse.wheel(0, 240);
+  await longPage.waitForTimeout(400);
+}
+assert.ok(await longPage.locator('.artwork-card').count() >= 54);
+await longPage.waitForFunction(() => [...document.querySelectorAll('.artwork-card')].filter((card) => card.getBoundingClientRect().top < innerHeight).every((card) => card.style.getPropertyValue('--row-span')));
+pass('120 件作品滚动至 100 件后可翻页并返回，两列续载布局稳定');
+await longPage.close();
+
+const mobile = await makePage({ width: 390, height: 844 }, true);
+assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+await mobile.locator('[data-density="2"]').click();
+await mobile.waitForFunction(() => [...document.querySelectorAll('.artwork-card')].every((card) => card.style.getPropertyValue('--row-span')));
+assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+await mobile.waitForTimeout(700);
+await mobile.screenshot({ path: join(SHOTS, 'mobile-05-masonry.png'), fullPage: true });
+await mobile.locator('[data-density="3"]').click();
+await mobile.screenshot({ path: join(SHOTS, 'mobile-01-library.png'), fullPage: true });
+await mobile.locator('[data-work-id="W-003"]').click();
+await mobile.locator('#detailDialog').waitFor({ state: 'visible' });
+const detailScrollSize = await mobile.locator('.detail-main').evaluate((element) => ({ scrollHeight: element.scrollHeight, clientHeight: element.clientHeight }));
+assert.ok(detailScrollSize.scrollHeight > detailScrollSize.clientHeight);
+assert.equal(await mobile.locator('.detail-artboard > img').evaluate((image) => getComputedStyle(image).objectFit), 'contain');
+const backgroundScroll = await mobile.evaluate(() => window.scrollY);
+const mobileDetailBox = await mobile.locator('.detail-main').boundingBox();
+await mobile.mouse.move(mobileDetailBox.x + mobileDetailBox.width / 2, mobileDetailBox.y + Math.min(300, mobileDetailBox.height / 2));
+await mobile.mouse.wheel(0, 550);
+await mobile.waitForTimeout(250);
+assert.ok(await mobile.locator('.detail-main').evaluate((element) => element.scrollTop > 0));
+assert.equal(await mobile.evaluate(() => window.scrollY), backgroundScroll);
+await mobile.screenshot({ path: join(SHOTS, 'mobile-04-detail-scroll.png') });
+await mobile.locator('[data-detail-close]').first().click();
+await mobile.waitForFunction(() => !document.documentElement.classList.contains('modal-open'));
+assert.equal(await mobile.locator('html.modal-open').count(), 0);
+pass('手机详情在前景滚动且背景保持锁定');
+await mobile.locator('.library-header [data-action="organizer"]').click();
+await mobile.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });
+assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+await mobile.screenshot({ path: join(SHOTS, 'mobile-02-organizer.png'), fullPage: true });
+await mobile.locator('#correctButton').click();
+await mobile.locator('#correctionDialog').waitFor({ state: 'visible' });
+await mobile.locator('#correctionImage').evaluate((image) => image.decode());
+await mobile.screenshot({ path: join(SHOTS, 'mobile-03-correction.png'), fullPage: true });
+assert.equal(await mobile.locator('.corner-handle').count(), 4);
+pass('390px 作品库、整理台与校正页无横向溢出');
+await mobile.close();
+
+assert.deepEqual(errors, []);
+pass('全流程无浏览器脚本错误');
+console.log(JSON.stringify({ checks: checks.length, errors, shots: SHOTS }, null, 2));
+await browser.close();

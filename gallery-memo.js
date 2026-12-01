@@ -1,0 +1,1018 @@
+import { loadAppState, saveAppState } from './src/persistence.js';
+
+const ASSETS = './assets/';
+const PAGE_SIZE = 100;
+const LOAD_BATCH = 24;
+const ROLE_LABELS = { subject: '作品主体', context: '现场环境', label: '展签', extra: '补充照片', unassigned: '待指定' };
+const DEMO_METADATA = {
+  water: { title: '睡莲', originalTitle: 'Water Lilies', artist: '克劳德·莫奈', artistEn: 'Claude Monet', year: '1906', medium: '布面油画' },
+  bedroom: { title: '在阿尔勒的卧室', originalTitle: 'The Bedroom in Arles', artist: '文森特·梵高', artistEn: 'Vincent van Gogh', year: '1889', medium: '布面油画' },
+  cliff: { title: '普尔维尔的悬崖漫步', originalTitle: 'Cliff Walk at Pourville', artist: '克劳德·莫奈', artistEn: 'Claude Monet', year: '1882', medium: '布面油画' },
+  wheat: { title: '麦垛：日落，雪景', originalTitle: 'Stacks of Wheat', artist: '克劳德·莫奈', artistEn: 'Claude Monet', year: '1890–91', medium: '布面油画' },
+};
+
+const seedWorks = [
+  { id: 'W-001', ...DEMO_METADATA.bedroom, image: `${ASSETS}the-bedroom.jpg`, sourceCount: 3, filter: 'gogh', status: '展签确认' },
+  { id: 'W-002', ...DEMO_METADATA.water, image: `${ASSETS}water-lilies.jpg`, sourceCount: 3, filter: 'monet', status: '展签确认' },
+  { id: 'W-003', title: '自画像', originalTitle: 'Self-Portrait', artist: '文森特·梵高', artistEn: 'Vincent van Gogh', year: '1887', medium: '纸板油画', image: `${ASSETS}self-portrait.jpg`, sourceCount: 2, filter: 'gogh', status: '展签确认' },
+  { id: 'W-004', ...DEMO_METADATA.cliff, image: `${ASSETS}cliff-walk.jpg`, sourceCount: 1, filter: 'monet', status: '用户填写' },
+  { id: 'W-005', title: '睡莲与日本桥', originalTitle: 'Water Lilies and Japanese Bridge', artist: '克劳德·莫奈', artistEn: 'Claude Monet', year: '1897–99', medium: '布面油画', image: `${ASSETS}japanese-bridge.jpg`, sourceCount: 3, filter: 'monet', status: '展签确认' },
+  { id: 'W-006', ...DEMO_METADATA.wheat, image: `${ASSETS}stacks-of-wheat.jpg`, sourceCount: 2, filter: 'monet', status: '展签确认' },
+];
+
+const state = {
+  view: 'library',
+  works: seedWorks.map((work) => ({ ...work })),
+  groups: [],
+  activeGroupId: null,
+  activePhotoId: null,
+  selectedGroups: new Set(),
+  filter: 'all',
+  density: 3,
+  page: 0,
+  visibleCount: 30,
+  detailWorkId: null,
+  detailTab: 'work',
+  zen: false,
+  correction: null,
+};
+
+const $ = (selector) => document.querySelector(selector);
+const libraryView = $('#libraryView');
+const organizerView = $('#organizerView');
+const artworkGrid = $('#artworkGrid');
+const groupsList = $('#groupsList');
+const inspector = $('#inspector');
+const detailDialog = $('#detailDialog');
+const correctionDialog = $('#correctionDialog');
+const correctionStage = $('#correctionStage');
+const correctionImage = $('#correctionImage');
+let toastTimer;
+let demoGroupsPromise;
+let dragCorner = null;
+let modalLocks = 0;
+let masonryFrame = null;
+let saveTimer = null;
+let saveRevision = 0;
+let persistenceReady = false;
+let restoration;
+
+function escapeHTML(value = '') {
+  return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[char]);
+}
+
+function showToast(message) {
+  const toast = $('#toast');
+  toast.textContent = message;
+  toast.classList.add('is-visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('is-visible'), 2600);
+}
+
+function setSaveStatus(message, isError = false) {
+  const status = $('#saveStatus');
+  status.textContent = message;
+  status.classList.toggle('is-error', isError);
+}
+
+async function flushPersistence() {
+  if (!persistenceReady) return;
+  clearTimeout(saveTimer);
+  await restoration;
+  const revision = saveRevision;
+  setSaveStatus('正在保存到本地…');
+  try {
+    await saveAppState(state);
+    if (revision === saveRevision) setSaveStatus('已保存到此浏览器');
+  } catch (error) {
+    setSaveStatus('本地保存失败 · 请导出备份', true);
+    console.error('保存本地作品库失败', error);
+  }
+}
+
+function schedulePersistence() {
+  if (!persistenceReady) return;
+  saveRevision += 1;
+  clearTimeout(saveTimer);
+  setSaveStatus('有待保存的修改');
+  saveTimer = setTimeout(flushPersistence, 300);
+}
+
+async function restorePersistentState() {
+  try {
+    const persisted = await loadAppState();
+    if (persisted) {
+      state.works = persisted.works;
+      state.groups = persisted.groups;
+      state.activeGroupId = persisted.meta?.activeGroupId || persisted.groups[0]?.id || null;
+      state.activePhotoId = persisted.meta?.activePhotoId || persisted.groups[0]?.photos[0]?.id || null;
+      state.filter = persisted.meta?.filter || 'all';
+      state.density = persisted.meta?.density || 3;
+      state.page = persisted.meta?.page || 0;
+      state.visibleCount = persisted.meta?.visibleCount || 30;
+      document.querySelectorAll('[data-filter]').forEach((button) => button.classList.toggle('is-active', button.dataset.filter === state.filter));
+      document.querySelectorAll('[data-density]').forEach((button) => button.classList.toggle('is-active', Number(button.dataset.density) === state.density));
+      renderLibrary();
+    }
+    persistenceReady = true;
+    setSaveStatus('已保存到此浏览器');
+  } catch (error) {
+    setSaveStatus('本地存储不可用 · 当前为临时状态', true);
+    console.error('恢复本地作品库失败', error);
+  }
+}
+
+function lockBackground() {
+  modalLocks += 1;
+  document.documentElement.classList.add('modal-open');
+  document.body.classList.add('modal-open');
+}
+
+function unlockBackground() {
+  modalLocks = Math.max(0, modalLocks - 1);
+  if (!modalLocks) {
+    document.documentElement.classList.remove('modal-open');
+    document.body.classList.remove('modal-open');
+  }
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = reject;
+    image.src = src;
+  });
+}
+
+function addPhotoGrain(context, width, height, seed) {
+  let value = seed + 17;
+  for (let index = 0; index < 1300; index += 1) {
+    value = (value * 16807) % 2147483647;
+    const x = value % width;
+    value = (value * 16807) % 2147483647;
+    const y = value % height;
+    context.fillStyle = index % 2 ? 'rgba(255,255,255,.025)' : 'rgba(30,25,20,.025)';
+    context.fillRect(x, y, 1.4, 1.4);
+  }
+}
+
+function createSubjectPhoto(image, work, index) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 900;
+  const context = canvas.getContext('2d');
+  const wall = context.createLinearGradient(0, 0, 1200, 900);
+  wall.addColorStop(0, '#c7c0b3');
+  wall.addColorStop(1, '#aaa397');
+  context.fillStyle = wall;
+  context.fillRect(0, 0, 1200, 900);
+  context.fillStyle = '#8e887e';
+  context.fillRect(0, 820, 1200, 80);
+  context.fillStyle = '#b7b0a4';
+  context.fillRect(0, 813, 1200, 8);
+
+  let width = index % 2 ? 690 : 730;
+  let height = width * image.naturalHeight / image.naturalWidth;
+  if (height > 620) {
+    height = 620;
+    width = height * image.naturalWidth / image.naturalHeight;
+  }
+  context.save();
+  context.translate(590, 425);
+  context.rotate((-3.2 + index * 1.1) * Math.PI / 180);
+  context.transform(1, 0.025, -0.055 + index * 0.008, 1, 0, 0);
+  context.shadowColor = 'rgba(25,22,18,.32)';
+  context.shadowBlur = 28;
+  context.shadowOffsetY = 16;
+  context.fillStyle = '#51483a';
+  context.fillRect(-width / 2 - 13, -height / 2 - 13, width + 26, height + 26);
+  context.shadowColor = 'transparent';
+  context.drawImage(image, -width / 2, -height / 2, width, height);
+  const matrix = context.getTransform();
+  const localPoints = [
+    [-width / 2, -height / 2],
+    [width / 2, -height / 2],
+    [width / 2, height / 2],
+    [-width / 2, height / 2],
+  ];
+  const points = localPoints.map(([x, y]) => {
+    const point = matrix.transformPoint(new DOMPoint(x, y));
+    return { x: point.x / 12, y: point.y / 9 };
+  });
+  context.restore();
+  addPhotoGrain(context, 1200, 900, index + 2);
+  return { src: canvas.toDataURL('image/jpeg', .91), points };
+}
+
+function createContextPhoto(image, work, index) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 900;
+  const context = canvas.getContext('2d');
+  context.fillStyle = index % 2 ? '#b9b4aa' : '#c4bfb5';
+  context.fillRect(0, 0, 1200, 900);
+  context.fillStyle = '#a29d93';
+  context.fillRect(0, 790, 1200, 110);
+  let width = 515;
+  let height = width * image.naturalHeight / image.naturalWidth;
+  if (height > 490) {
+    height = 490;
+    width = height * image.naturalWidth / image.naturalHeight;
+  }
+  context.save();
+  context.translate(115, 150);
+  context.rotate(-.012);
+  context.shadowColor = 'rgba(30,25,20,.2)';
+  context.shadowBlur = 18;
+  context.shadowOffsetY = 12;
+  context.fillStyle = '#4a443a';
+  context.fillRect(-10, -10, width + 20, height + 20);
+  context.shadowColor = 'transparent';
+  context.drawImage(image, 0, 0, width, height);
+  context.restore();
+  context.fillStyle = '#e6e2d7';
+  context.fillRect(765, 350, 245, 178);
+  context.fillStyle = '#393c38';
+  context.font = '18px Georgia';
+  context.fillText(work.artistEn, 790, 392);
+  context.font = 'italic 24px Georgia';
+  context.fillText(work.originalTitle, 790, 435, 195);
+  context.font = '15px Georgia';
+  context.fillText(work.year, 790, 478);
+  context.fillStyle = '#454a45';
+  context.beginPath();
+  context.ellipse(1080, 680, 54, 145, -.1, 0, Math.PI * 2);
+  context.fill();
+  context.beginPath();
+  context.arc(1075, 490, 43, 0, Math.PI * 2);
+  context.fill();
+  addPhotoGrain(context, 1200, 900, index + 29);
+  return canvas.toDataURL('image/jpeg', .9);
+}
+
+function createLabelPhoto(work, index) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1100;
+  canvas.height = 780;
+  const context = canvas.getContext('2d');
+  context.fillStyle = index % 2 ? '#5a5952' : '#65635b';
+  context.fillRect(0, 0, 1100, 780);
+  context.save();
+  context.translate(550, 390);
+  context.rotate((index % 2 ? -2.4 : 1.8) * Math.PI / 180);
+  context.shadowColor = 'rgba(0,0,0,.25)';
+  context.shadowBlur = 25;
+  context.fillStyle = '#e8e5dc';
+  context.fillRect(-410, -245, 820, 490);
+  context.shadowColor = 'transparent';
+  context.fillStyle = '#76766f';
+  context.font = '16px Arial';
+  context.fillText('THE ART INSTITUTE OF CHICAGO', -350, -180);
+  context.fillStyle = '#2d322f';
+  context.font = '30px Georgia';
+  context.fillText(work.artistEn, -350, -105);
+  context.font = 'italic 42px Georgia';
+  context.fillText(work.originalTitle, -350, -30, 700);
+  context.font = '25px Georgia';
+  context.fillText(work.year, -350, 32);
+  context.fillStyle = '#6b6d67';
+  context.font = '19px Georgia';
+  context.fillText(work.medium === '布面油画' ? 'Oil on canvas' : 'Oil on artist board', -350, 83);
+  context.fillRect(-350, 127, 700, 1);
+  context.font = '15px Georgia';
+  context.fillText('Gallery collection · Public domain', -350, 170);
+  context.restore();
+  addPhotoGrain(context, 1100, 780, index + 51);
+  return canvas.toDataURL('image/jpeg', .91);
+}
+
+async function buildDemoGroups() {
+  const definitions = [
+    { id: 'A–01', key: 'water', image: `${ASSETS}water-lilies.jpg`, times: ['14:32:08', '14:32:41', '14:33:16'], roles: ['subject', 'context', 'label'] },
+    { id: 'A–02', key: 'bedroom', image: `${ASSETS}the-bedroom.jpg`, times: ['14:41:03', '14:41:50', '14:42:12'], roles: ['subject', 'context', 'label'] },
+    { id: 'A–03', key: 'cliff', image: `${ASSETS}cliff-walk.jpg`, times: ['15:06:22'], roles: ['subject'] },
+    { id: 'A–04', key: 'wheat', image: `${ASSETS}stacks-of-wheat.jpg`, times: ['15:18:04', '15:18:45'], roles: ['subject', 'label'] },
+  ];
+  const groups = [];
+  for (let groupIndex = 0; groupIndex < definitions.length; groupIndex += 1) {
+    const definition = definitions[groupIndex];
+    const work = DEMO_METADATA[definition.key];
+    const image = await loadImage(definition.image);
+    const photos = [];
+    for (let photoIndex = 0; photoIndex < definition.roles.length; photoIndex += 1) {
+      const role = definition.roles[photoIndex];
+      let generated;
+      if (role === 'subject') generated = createSubjectPhoto(image, work, groupIndex);
+      if (role === 'context') generated = { src: createContextPhoto(image, work, groupIndex) };
+      if (role === 'label') generated = { src: createLabelPhoto(work, groupIndex) };
+      photos.push({
+        id: `${definition.id}-P${photoIndex + 1}`,
+        role,
+        src: generated.src,
+        points: generated.points || null,
+        time: definition.times[photoIndex],
+      });
+    }
+    groups.push({ id: definition.id, photos, metadata: { ...work }, ocrDone: false, corrected: false, correctedSrc: null });
+  }
+  const evidenceByWork = { 'W-001': groups[1], 'W-002': groups[0], 'W-004': groups[2], 'W-006': groups[3] };
+  Object.entries(evidenceByWork).forEach(([workId, group]) => {
+    const work = state.works.find((item) => item.id === workId);
+    if (work) work.evidence = group.photos;
+  });
+  return groups;
+}
+
+async function ensureDemoGroups() {
+  if (!demoGroupsPromise) demoGroupsPromise = buildDemoGroups();
+  state.groups = await demoGroupsPromise;
+  if (!state.activeGroupId || !state.groups.some((group) => group.id === state.activeGroupId)) {
+    state.activeGroupId = state.groups[0]?.id || null;
+    state.activePhotoId = state.groups[0]?.photos[0]?.id || null;
+  }
+}
+
+function getFilteredWorks() {
+  const query = $('#searchInput').value.trim().toLowerCase();
+  return state.works.filter((work) => {
+    const filterMatch = state.filter === 'all' || work.filter === state.filter;
+    const queryMatch = !query || `${work.title} ${work.originalTitle} ${work.artist} ${work.artistEn}`.toLowerCase().includes(query);
+    return filterMatch && queryMatch;
+  });
+}
+
+function artworkCard(work, index) {
+  return `<article class="artwork-card" style="--i:${index % 12}">
+    <button class="artwork-open" data-work-id="${work.id}" aria-label="查看${escapeHTML(work.title)}">
+      <div class="artwork-image-wrap">
+        <span class="artwork-index">${work.id}</span>
+        <img src="${work.image}" alt="${escapeHTML(work.title)}" loading="lazy">
+        <span class="artwork-source-count">${work.sourceCount} 张现场证据</span>
+      </div>
+      <div class="artwork-meta">
+        <h2 class="artwork-title">${escapeHTML(work.title)}</h2>
+        <p class="artwork-artist">${escapeHTML(work.artist)} · ${escapeHTML(work.artistEn)}</p>
+        <span class="artwork-year">${escapeHTML(work.year)}</span>
+      </div>
+    </button>
+  </article>`;
+}
+
+function queueMasonryLayout() {
+  cancelAnimationFrame(masonryFrame);
+  masonryFrame = requestAnimationFrame(() => {
+    if (state.density !== 2 || state.view !== 'library') return;
+    const rowHeight = parseFloat(getComputedStyle(artworkGrid).gridAutoRows) || 8;
+    artworkGrid.querySelectorAll('.artwork-card').forEach((card) => {
+      const image = card.querySelector('img');
+      if (!image?.complete || !image.naturalWidth) return;
+      const marginBottom = parseFloat(getComputedStyle(card).marginBottom) || 0;
+      const height = card.getBoundingClientRect().height + marginBottom;
+      card.style.setProperty('--row-span', Math.max(1, Math.ceil(height / rowHeight)));
+    });
+  });
+}
+
+function renderLibrary({ append = false } = {}) {
+  const filtered = getFilteredWorks();
+  const pageStart = state.page * PAGE_SIZE;
+  const pageWorks = filtered.slice(pageStart, pageStart + PAGE_SIZE);
+  const visibleWorks = pageWorks.slice(0, state.visibleCount);
+  const existingCount = artworkGrid.children.length;
+  $('#workCount').textContent = state.works.length;
+  $('#collectionWorks').textContent = state.works.length;
+  artworkGrid.classList.toggle('density-2', state.density === 2);
+  if (append && existingCount <= visibleWorks.length) {
+    artworkGrid.insertAdjacentHTML('beforeend', visibleWorks.slice(existingCount).map((work, index) => artworkCard(work, existingCount + index)).join(''));
+  } else {
+    artworkGrid.innerHTML = visibleWorks.map(artworkCard).join('');
+  }
+  $('#emptyState').hidden = filtered.length > 0;
+  $('#libraryLoadStatus').hidden = filtered.length === 0;
+  const hasMoreInPage = visibleWorks.length < pageWorks.length;
+  $('#visibleSummary').textContent = hasMoreInPage
+    ? `本页已展开 ${visibleWorks.length} / ${pageWorks.length} 件`
+    : filtered.length > PAGE_SIZE
+      ? `第 ${state.page + 1} 页 · ${visibleWorks.length} 件已展开`
+      : `共 ${filtered.length} 件 · 已全部展开`;
+  $('#scrollHint').hidden = !hasMoreInPage;
+  const showPagination = filtered.length > PAGE_SIZE && !hasMoreInPage;
+  $('#collectionPagination').hidden = !showPagination;
+  const pageCount = Math.ceil(filtered.length / PAGE_SIZE);
+  $('#pageIndicator').textContent = `${String(state.page + 1).padStart(2, '0')} / ${String(pageCount).padStart(2, '0')}`;
+  $('#previousPage').disabled = state.page === 0;
+  $('#nextPage').disabled = state.page >= pageCount - 1;
+  const nextCount = Math.min(PAGE_SIZE, Math.max(0, filtered.length - (state.page + 1) * PAGE_SIZE));
+  $('#nextPage').innerHTML = `下一页 · 再展开 ${nextCount} 件 <span>→</span>`;
+  queueMasonryLayout();
+}
+
+function loadNextBatch() {
+  const filtered = getFilteredWorks();
+  const pageWorks = filtered.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE);
+  if (state.visibleCount >= pageWorks.length) return;
+  state.visibleCount = Math.min(pageWorks.length, state.visibleCount + LOAD_BATCH);
+  renderLibrary({ append: true });
+}
+
+function goToPage(page) {
+  state.page = Math.max(0, page);
+  state.visibleCount = 30;
+  renderLibrary();
+  const top = artworkGrid.getBoundingClientRect().top + window.scrollY - 24;
+  window.scrollTo({ top, behavior: 'instant' });
+}
+
+async function switchView(view) {
+  await restoration;
+  state.view = view;
+  libraryView.hidden = view !== 'library';
+  organizerView.hidden = view !== 'organizer';
+  document.querySelectorAll('.nav-item').forEach((button) => button.classList.toggle('is-active', button.dataset.action === view));
+  if (view === 'organizer') {
+    if (!state.groups.length) await ensureDemoGroups();
+    renderOrganizer();
+  } else {
+    renderLibrary();
+  }
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function groupStatus(group) {
+  const hasSubject = group.photos.some((photo) => photo.role === 'subject');
+  const hasLabel = group.photos.some((photo) => photo.role === 'label');
+  if (hasSubject && hasLabel) return { text: '证据完整', complete: true };
+  if (hasSubject) return { text: '无展签', complete: false };
+  return { text: '待指定主体', complete: false };
+}
+
+function renderOrganizer() {
+  const photoCount = state.groups.reduce((sum, group) => sum + group.photos.length, 0);
+  $('#photoStepCount').textContent = `${photoCount} 张照片`;
+  $('#batchSummary').textContent = `${photoCount} 张照片 → ${state.groups.length} 件作品`;
+  $('#mergeButton').disabled = state.selectedGroups.size < 2;
+  groupsList.innerHTML = state.groups.map((group, groupIndex) => {
+    const status = groupStatus(group);
+    const photos = group.photos.map((photo) => `
+      <button class="evidence-photo ${photo.id === state.activePhotoId ? 'is-current' : ''}" data-group-id="${group.id}" data-photo-id="${photo.id}" aria-label="查看${ROLE_LABELS[photo.role]}">
+        <img src="${photo.src}" alt="${ROLE_LABELS[photo.role]}">
+        <span class="photo-time">${photo.time}</span>
+        <span class="photo-role ${photo.role === 'unassigned' ? 'unassigned' : ''}">${ROLE_LABELS[photo.role]}</span>
+      </button>`).join('');
+    return `${groupIndex ? '<div class="timeline-gap">间隔 04:12</div>' : ''}
+      <article class="work-group ${group.id === state.activeGroupId ? 'is-active' : ''} ${state.selectedGroups.has(group.id) ? 'is-selected' : ''}" data-group="${group.id}">
+        <div class="group-header">
+          <input class="group-checkbox" type="checkbox" data-select-group="${group.id}" ${state.selectedGroups.has(group.id) ? 'checked' : ''} aria-label="选择${group.id}">
+          <button class="group-open" data-open-group="${group.id}">
+            <span class="group-id">${group.id}</span>
+            <span class="group-time">${group.photos[0]?.time || '—'} — ${group.photos.at(-1)?.time || '—'}</span>
+            ${group.corrected ? '<span class="corrected-flag">已校正</span>' : ''}
+            <span class="group-status ${status.complete ? '' : 'incomplete'}">${group.photos.length} 张 · ${status.text}</span>
+          </button>
+        </div>
+        <div class="group-photos count-${group.photos.length}">${photos || '<p class="group-empty">此分组暂无照片</p>'}</div>
+      </article>`;
+  }).join('');
+  renderInspector();
+}
+
+function renderInspector() {
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  const photo = group?.photos.find((item) => item.id === state.activePhotoId) || group?.photos[0];
+  if (!group || !photo) {
+    inspector.innerHTML = '<div class="inspector-heading"><strong>照片检查器</strong></div><p class="group-empty">导入照片后开始整理</p>';
+    return;
+  }
+  state.activePhotoId = photo.id;
+  let ocrContent;
+  if (group.ocrDone || !group.photos.some((item) => item.role === 'label')) {
+    ocrContent = `<div class="ocr-fields">
+      ${[['title', '作品名'], ['artist', '作者'], ['year', '年代']].map(([field, label]) => `<div class="ocr-field"><label>${label}</label><input data-ocr-field="${field}" value="${escapeHTML(group.metadata[field] || '')}" placeholder="待确认"></div>`).join('')}
+      <p class="ocr-source">${group.ocrDone ? '✓ 展签确认 · 演示 OCR 结果，可手动修正' : '暂无展签 · 当前信息由用户填写'}</p>
+    </div>`;
+  } else if (photo.role === 'label') {
+    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>从展签提取身份</strong><p>演示将回填作者、作品名与年代<br>不会上传这张照片</p></div></div><button class="button button-small button-outline ocr-button" id="ocrButton">识别展签 · 演示</button>`;
+  } else {
+    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>展签信息尚未读取</strong><p>选择组内的展签照片，提取作者与作品名</p></div></div>`;
+  }
+  inspector.innerHTML = `
+    <div class="inspector-heading"><strong>照片检查器</strong><span>${group.id} / ${photo.id.split('-').at(-1)}</span></div>
+    <div class="inspector-preview"><img src="${photo.src}" alt="${ROLE_LABELS[photo.role]}预览"></div>
+    <div class="inspector-section">
+      <span class="field-label">这张照片是</span>
+      <div class="role-switch">${['subject', 'context', 'label', 'extra'].map((role) => `<button data-role="${role}" class="${photo.role === role ? 'is-active' : ''}">${ROLE_LABELS[role].replace('作品', '').replace('现场', '')}</button>`).join('')}</div>
+      <div class="photo-actions"><span class="field-label" style="margin:0">${photo.time}</span>${group.photos.length > 1 ? '<button class="text-button" id="splitPhotoButton">拆为独立作品</button>' : ''}</div>
+    </div>
+    <div class="ocr-block">${ocrContent}</div>`;
+}
+
+function selectGroup(groupId, photoId = null) {
+  const group = state.groups.find((item) => item.id === groupId);
+  if (!group) return;
+  state.activeGroupId = groupId;
+  state.activePhotoId = photoId || group.photos[0]?.id || null;
+  renderOrganizer();
+}
+
+function mergeSelectedGroups() {
+  if (state.selectedGroups.size < 2) return;
+  const selected = state.groups.filter((group) => state.selectedGroups.has(group.id));
+  const target = selected[0];
+  target.photos = selected.flatMap((group) => group.photos);
+  state.groups = state.groups.filter((group) => group.id === target.id || !state.selectedGroups.has(group.id));
+  state.selectedGroups.clear();
+  state.activeGroupId = target.id;
+  state.activePhotoId = target.photos[0]?.id || null;
+  renderOrganizer();
+  schedulePersistence();
+  showToast(`已将 ${selected.length} 个分组合并为 ${target.id}`);
+}
+
+function splitActivePhoto() {
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  const photoIndex = group?.photos.findIndex((photo) => photo.id === state.activePhotoId) ?? -1;
+  if (!group || photoIndex < 0 || group.photos.length < 2) return;
+  const [photo] = group.photos.splice(photoIndex, 1);
+  const numericIds = state.groups.map((item) => Number(item.id.replace(/\D/g, '')) || 0);
+  const id = `A–${String(Math.max(...numericIds) + 1).padStart(2, '0')}`;
+  const newGroup = { id, photos: [photo], metadata: { ...group.metadata }, ocrDone: false, corrected: false, correctedSrc: null };
+  state.groups.splice(state.groups.indexOf(group) + 1, 0, newGroup);
+  state.activeGroupId = id;
+  state.activePhotoId = photo.id;
+  renderOrganizer();
+  schedulePersistence();
+  showToast(`${photo.id} 已拆为 ${id}，可重新指定作品关系`);
+}
+
+async function handleFiles(files) {
+  const images = [...files].filter((file) => file.type.startsWith('image/')).sort((a, b) => a.lastModified - b.lastModified);
+  if (!images.length) return;
+  const groups = [];
+  let currentGroup;
+  let previousTime = null;
+  for (let index = 0; index < images.length; index += 1) {
+    const file = images[index];
+    if (!currentGroup || (previousTime && file.lastModified - previousTime > 120000)) {
+      currentGroup = {
+        id: `A–${String(groups.length + 1).padStart(2, '0')}`,
+        photos: [],
+        metadata: { title: '', artist: '', year: '', originalTitle: '', medium: '' },
+        ocrDone: false,
+        corrected: false,
+        correctedSrc: null,
+      };
+      groups.push(currentGroup);
+    }
+    currentGroup.photos.push({
+      id: `${currentGroup.id}-P${currentGroup.photos.length + 1}`,
+      role: 'unassigned',
+      src: URL.createObjectURL(file),
+      points: null,
+      time: new Date(file.lastModified).toLocaleTimeString('zh-CN', { hour12: false }),
+    });
+    previousTime = file.lastModified;
+  }
+  state.groups = groups;
+  state.selectedGroups.clear();
+  state.activeGroupId = groups[0].id;
+  state.activePhotoId = groups[0].photos[0].id;
+  await switchView('organizer');
+  schedulePersistence();
+  showToast(`已导入 ${images.length} 张照片，请指定主体与展签`);
+}
+
+function saveWorks() {
+  if (!state.groups.length) return;
+  const missingSubject = state.groups.filter((group) => !group.photos.some((photo) => photo.role === 'subject'));
+  if (missingSubject.length) {
+    showToast(`${missingSubject.map((group) => group.id).join('、')} 尚未指定作品主体`);
+    return;
+  }
+  const newWorks = state.groups.map((group, index) => {
+    const subject = group.photos.find((photo) => photo.role === 'subject');
+    const workIndex = state.works.length + index + 1;
+    return {
+      id: `W-${String(workIndex).padStart(3, '0')}`,
+      ...group.metadata,
+      title: group.metadata.title || `未命名作品 ${index + 1}`,
+      artist: group.metadata.artist || '作者待确认',
+      artistEn: group.metadata.artistEn || 'Unknown artist',
+      year: group.metadata.year || '年代未知',
+      image: group.correctedSrc || subject.src,
+      sourceCount: group.photos.length,
+      evidence: group.photos,
+      filter: group.metadata.artist?.includes('莫奈') ? 'monet' : group.metadata.artist?.includes('梵高') ? 'gogh' : 'other',
+      status: group.ocrDone ? '展签确认' : '用户填写',
+      corrected: group.corrected,
+    };
+  });
+  state.works.push(...newWorks);
+  state.page = 0;
+  state.visibleCount = 30;
+  state.groups = [];
+  state.activeGroupId = null;
+  state.activePhotoId = null;
+  demoGroupsPromise = null;
+  schedulePersistence();
+  switchView('library');
+  showToast(`${newWorks.length} 件作品已进入收藏，现场证据已保留`);
+}
+
+function getWorkEvidence(work) {
+  return work.evidence?.length ? work.evidence : [{ id: `${work.id}-source`, role: 'subject', src: work.image, time: '原始图像' }];
+}
+
+function renderDetail() {
+  const work = state.works.find((item) => item.id === state.detailWorkId);
+  if (!work) return;
+  const evidence = getWorkEvidence(work);
+  let tabContent;
+  if (state.detailTab === 'evidence') {
+    tabContent = `<div class="evidence-grid">${evidence.map((photo) => `<figure class="evidence-item"><img src="${photo.src}" alt="${ROLE_LABELS[photo.role]}"><figcaption><span>${ROLE_LABELS[photo.role]}</span><span>${photo.time}</span></figcaption></figure>`).join('')}</div>`;
+  } else if (state.detailTab === 'record') {
+    tabContent = `<div class="process-record">
+      <div class="process-step"><strong>现场原片已保留</strong><p>${evidence.length} 张照片作为这件作品的原始证据，不会被处理图替代。</p></div>
+      <div class="process-step"><strong>${work.corrected ? '四点透视校正' : '主体图已确认'}</strong><p>${work.corrected ? '处理图由当前作品主体生成，可随时回到原片对照。' : '演示收藏使用馆藏公开图像作为干净主体。'}</p></div>
+      <div class="process-step"><strong>身份来源 · ${work.status}</strong><p>作者、作品名与年代保留来源状态，后续修改不会覆盖展签原文。</p></div>
+    </div>`;
+  } else {
+    tabContent = `<dl class="metadata-list">
+      <div><dt>原始题名</dt><dd>${escapeHTML(work.originalTitle || '—')}</dd></div>
+      <div><dt>艺术家</dt><dd>${escapeHTML(work.artistEn || work.artist)}</dd></div>
+      <div><dt>创作年代</dt><dd>${escapeHTML(work.year)}</dd></div>
+      <div><dt>媒介</dt><dd>${escapeHTML(work.medium || '待确认')}</dd></div>
+      <div><dt>观看记录</dt><dd>欧洲绘画 · 演示收藏<br>2026.11.18</dd></div>
+      <div><dt>现场证据</dt><dd>${evidence.length} 张照片</dd></div>
+    </dl><span class="source-badge">✓ ${work.status}</span>`;
+  }
+  $('#detailContent').innerHTML = `
+    <div class="detail-shell ${state.zen ? 'is-zen' : ''}">
+      <header class="detail-topbar"><span class="detail-breadcrumb">COLLECTION 01 / ${work.id}</span><button class="icon-button" data-detail-close aria-label="关闭作品详情">×</button></header>
+      <div class="detail-main">
+        <div class="detail-visual"><figure class="detail-artboard"><img src="${work.image}" alt="${escapeHTML(work.title)}"><span class="detail-visual-number">${work.id.slice(-2)}</span></figure><button class="icon-button zen-exit" data-zen aria-label="退出全屏欣赏">×</button></div>
+        <aside class="detail-info">
+          <p class="eyebrow">${work.id} · THE ARTWORK</p>
+          <h2>${escapeHTML(work.title)}</h2>
+          <p class="detail-artist">${escapeHTML(work.artist)}</p>
+          <div class="detail-tabs">${[['work', '作品信息'], ['evidence', '现场证据'], ['record', '处理记录']].map(([tab, label]) => `<button data-detail-tab="${tab}" class="${state.detailTab === tab ? 'is-active' : ''}">${label}</button>`).join('')}</div>
+          ${tabContent}
+          <div class="detail-actions"><button class="button button-primary" data-zen>全屏欣赏</button><button class="button button-quiet" data-detail-close>返回作品库</button></div>
+        </aside>
+      </div>
+    </div>`;
+}
+
+function openDetail(workId) {
+  state.detailWorkId = workId;
+  state.detailTab = 'work';
+  state.zen = false;
+  renderDetail();
+  lockBackground();
+  detailDialog.showModal();
+}
+
+function defaultCorrectionPoints() {
+  return [{ x: 4, y: 4 }, { x: 96, y: 4 }, { x: 96, y: 96 }, { x: 4, y: 96 }];
+}
+
+function updateCorrectionPoints() {
+  if (!state.correction) return;
+  const points = state.correction.points;
+  $('#correctionPolygon').setAttribute('points', points.map((point) => `${point.x},${point.y}`).join(' '));
+  document.querySelectorAll('.corner-handle').forEach((handle, index) => {
+    handle.style.left = `${points[index].x}%`;
+    handle.style.top = `${points[index].y}%`;
+  });
+  if (correctionImage.naturalWidth) {
+    const pixels = points.map((point) => ({ x: point.x * correctionImage.naturalWidth / 100, y: point.y * correctionImage.naturalHeight / 100 }));
+    const width = (Math.hypot(pixels[1].x - pixels[0].x, pixels[1].y - pixels[0].y) + Math.hypot(pixels[2].x - pixels[3].x, pixels[2].y - pixels[3].y)) / 2;
+    const height = (Math.hypot(pixels[3].x - pixels[0].x, pixels[3].y - pixels[0].y) + Math.hypot(pixels[2].x - pixels[1].x, pixels[2].y - pixels[1].y)) / 2;
+    const outputWidth = Math.round(Math.min(1000, Math.max(400, width)));
+    const outputHeight = Math.round(outputWidth * height / Math.max(width, 1));
+    $('#outputSize').textContent = `${outputWidth} × ${outputHeight} px`;
+  }
+}
+
+function fitCorrectionStage() {
+  if (!state.correction || !correctionImage.naturalWidth) return;
+  const area = $('.correction-canvas-area');
+  const ratio = correctionImage.naturalWidth / correctionImage.naturalHeight;
+  const mobile = window.innerWidth <= 600;
+  const maxWidth = area.clientWidth - (mobile ? 28 : 60);
+  const maxHeight = mobile ? window.innerHeight * .4 : area.clientHeight - 75;
+  const width = Math.max(260, Math.min(maxWidth, maxHeight * ratio));
+  correctionStage.style.width = `${width}px`;
+  correctionStage.style.height = `${width / ratio}px`;
+  updateCorrectionPoints();
+}
+
+function openCorrection() {
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  const photo = group?.photos.find((item) => item.role === 'subject');
+  if (!group || !photo) {
+    showToast('请先在当前分组中指定一张作品主体');
+    return;
+  }
+  state.activePhotoId = photo.id;
+  state.correction = { groupId: group.id, photoId: photo.id, points: (photo.points || defaultCorrectionPoints()).map((point) => ({ ...point })) };
+  $('#correctionWorkId').textContent = `WORK ${group.id}`;
+  $('#processingNote').textContent = '计算在当前浏览器内完成';
+  $('#applyCorrection').disabled = false;
+  correctionImage.onload = () => {
+    state.correction.sourceImage = correctionImage;
+    fitCorrectionStage();
+  };
+  correctionImage.src = photo.src;
+  lockBackground();
+  correctionDialog.showModal();
+  requestAnimationFrame(fitCorrectionStage);
+}
+
+function solveLinearSystem(matrix, vector) {
+  const size = vector.length;
+  const augmented = matrix.map((row, index) => [...row, vector[index]]);
+  for (let column = 0; column < size; column += 1) {
+    let pivot = column;
+    for (let row = column + 1; row < size; row += 1) {
+      if (Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column])) pivot = row;
+    }
+    [augmented[column], augmented[pivot]] = [augmented[pivot], augmented[column]];
+    if (Math.abs(augmented[column][column]) < 1e-10) return null;
+    for (let row = column + 1; row < size; row += 1) {
+      const factor = augmented[row][column] / augmented[column][column];
+      for (let index = column; index <= size; index += 1) augmented[row][index] -= factor * augmented[column][index];
+    }
+  }
+  const solution = Array(size).fill(0);
+  for (let row = size - 1; row >= 0; row -= 1) {
+    let sum = augmented[row][size];
+    for (let column = row + 1; column < size; column += 1) sum -= augmented[row][column] * solution[column];
+    solution[row] = sum / augmented[row][row];
+  }
+  return solution;
+}
+
+function homographyToSource(destination, source) {
+  const matrix = [];
+  const vector = [];
+  destination.forEach(([x, y], index) => {
+    const [u, v] = source[index];
+    matrix.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
+    vector.push(u);
+    matrix.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
+    vector.push(v);
+  });
+  return solveLinearSystem(matrix, vector);
+}
+
+function warpPerspective(image, points) {
+  const sourceWidth = image.naturalWidth;
+  const sourceHeight = image.naturalHeight;
+  const sourcePoints = points.map((point) => [point.x * sourceWidth / 100, point.y * sourceHeight / 100]);
+  const widthEstimate = (Math.hypot(sourcePoints[1][0] - sourcePoints[0][0], sourcePoints[1][1] - sourcePoints[0][1]) + Math.hypot(sourcePoints[2][0] - sourcePoints[3][0], sourcePoints[2][1] - sourcePoints[3][1])) / 2;
+  const heightEstimate = (Math.hypot(sourcePoints[3][0] - sourcePoints[0][0], sourcePoints[3][1] - sourcePoints[0][1]) + Math.hypot(sourcePoints[2][0] - sourcePoints[1][0], sourcePoints[2][1] - sourcePoints[1][1])) / 2;
+  const outputWidth = Math.round(Math.min(1000, Math.max(400, widthEstimate)));
+  const outputHeight = Math.round(Math.min(1200, Math.max(400, outputWidth * heightEstimate / Math.max(widthEstimate, 1))));
+  const coefficients = homographyToSource([[0, 0], [outputWidth - 1, 0], [outputWidth - 1, outputHeight - 1], [0, outputHeight - 1]], sourcePoints);
+  if (!coefficients) throw new Error('无法根据当前角点计算透视');
+  const sourceCanvas = document.createElement('canvas');
+  sourceCanvas.width = sourceWidth;
+  sourceCanvas.height = sourceHeight;
+  const sourceContext = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  sourceContext.drawImage(image, 0, 0);
+  const sourceData = sourceContext.getImageData(0, 0, sourceWidth, sourceHeight).data;
+  const outputCanvas = document.createElement('canvas');
+  outputCanvas.width = outputWidth;
+  outputCanvas.height = outputHeight;
+  const outputContext = outputCanvas.getContext('2d');
+  const outputImage = outputContext.createImageData(outputWidth, outputHeight);
+  const outputData = outputImage.data;
+  const [a, b, c, d, e, f, g, h] = coefficients;
+  for (let y = 0; y < outputHeight; y += 1) {
+    for (let x = 0; x < outputWidth; x += 1) {
+      const denominator = g * x + h * y + 1;
+      const sourceX = (a * x + b * y + c) / denominator;
+      const sourceY = (d * x + e * y + f) / denominator;
+      const targetIndex = (y * outputWidth + x) * 4;
+      if (sourceX < 0 || sourceY < 0 || sourceX >= sourceWidth - 1 || sourceY >= sourceHeight - 1) {
+        outputData[targetIndex + 3] = 255;
+        outputData[targetIndex] = 232;
+        outputData[targetIndex + 1] = 229;
+        outputData[targetIndex + 2] = 220;
+        continue;
+      }
+      const x0 = Math.floor(sourceX);
+      const y0 = Math.floor(sourceY);
+      const dx = sourceX - x0;
+      const dy = sourceY - y0;
+      for (let channel = 0; channel < 3; channel += 1) {
+        const topLeft = sourceData[(y0 * sourceWidth + x0) * 4 + channel];
+        const topRight = sourceData[(y0 * sourceWidth + x0 + 1) * 4 + channel];
+        const bottomLeft = sourceData[((y0 + 1) * sourceWidth + x0) * 4 + channel];
+        const bottomRight = sourceData[((y0 + 1) * sourceWidth + x0 + 1) * 4 + channel];
+        const top = topLeft + (topRight - topLeft) * dx;
+        const bottom = bottomLeft + (bottomRight - bottomLeft) * dx;
+        outputData[targetIndex + channel] = top + (bottom - top) * dy;
+      }
+      outputData[targetIndex + 3] = 255;
+    }
+  }
+  outputContext.putImageData(outputImage, 0, 0);
+  return outputCanvas.toDataURL('image/jpeg', .93);
+}
+
+async function applyCorrection() {
+  if (!state.correction?.sourceImage) return;
+  const button = $('#applyCorrection');
+  button.disabled = true;
+  $('#processingNote').textContent = '正在逐像素重建作品…';
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  try {
+    const correctedSrc = warpPerspective(state.correction.sourceImage, state.correction.points);
+    const group = state.groups.find((item) => item.id === state.correction.groupId);
+    group.corrected = true;
+    group.correctedSrc = correctedSrc;
+    correctionDialog.close();
+    renderOrganizer();
+    schedulePersistence();
+    showToast(`${group.id} 已完成透视校正，原片保持不变`);
+  } catch (error) {
+    $('#processingNote').textContent = error.message;
+    button.disabled = false;
+  }
+}
+
+function exportArchive() {
+  const archive = {
+    format: 'gallery-memo/v0-ui-study',
+    exportedAt: new Date().toISOString(),
+    collection: '欧洲绘画 · 演示收藏',
+    works: state.works.map(({ evidence, ...work }) => ({ ...work, evidenceCount: evidence?.length || work.sourceCount })),
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'gallery-memo-demo-archive.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('已导出实验档案元数据 · 图片导出不在本页范围内');
+}
+
+document.addEventListener('click', async (event) => {
+  const action = event.target.closest('[data-action]');
+  if (action) await switchView(action.dataset.action);
+});
+
+artworkGrid.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-work-id]');
+  if (button) openDetail(button.dataset.workId);
+});
+artworkGrid.addEventListener('load', (event) => {
+  if (event.target.matches('img')) queueMasonryLayout();
+}, true);
+
+$('#searchInput').addEventListener('input', () => {
+  state.page = 0;
+  state.visibleCount = 30;
+  renderLibrary();
+});
+document.querySelectorAll('[data-filter]').forEach((button) => button.addEventListener('click', () => {
+  state.filter = button.dataset.filter;
+  state.page = 0;
+  state.visibleCount = 30;
+  document.querySelectorAll('[data-filter]').forEach((item) => item.classList.toggle('is-active', item === button));
+  renderLibrary();
+}));
+document.querySelectorAll('[data-density]').forEach((button) => button.addEventListener('click', () => {
+  state.density = Number(button.dataset.density);
+  document.querySelectorAll('[data-density]').forEach((item) => item.classList.toggle('is-active', item === button));
+  renderLibrary();
+}));
+$('#exportButton').addEventListener('click', exportArchive);
+$('#previousPage').addEventListener('click', () => goToPage(state.page - 1));
+$('#nextPage').addEventListener('click', () => goToPage(state.page + 1));
+const loadObserver = new IntersectionObserver((entries) => {
+  if (entries.some((entry) => entry.isIntersecting) && state.view === 'library') loadNextBatch();
+}, { rootMargin: '600px 0px' });
+loadObserver.observe($('#scrollSentinel'));
+$('#mergeButton').addEventListener('click', mergeSelectedGroups);
+$('#correctButton').addEventListener('click', openCorrection);
+$('#saveWorksButton').addEventListener('click', saveWorks);
+$('#uploadButton').addEventListener('click', () => $('#fileInput').click());
+$('#fileInput').addEventListener('change', (event) => handleFiles(event.target.files));
+$('#demoResetButton').addEventListener('click', async () => {
+  $('#demoResetButton').disabled = true;
+  demoGroupsPromise = buildDemoGroups();
+  await ensureDemoGroups();
+  state.selectedGroups.clear();
+  state.activeGroupId = state.groups[0].id;
+  state.activePhotoId = state.groups[0].photos[0].id;
+  renderOrganizer();
+  $('#demoResetButton').disabled = false;
+  schedulePersistence();
+  showToast('演示批次已恢复为 4 件作品、9 张照片');
+});
+
+groupsList.addEventListener('click', (event) => {
+  const photo = event.target.closest('[data-photo-id]');
+  if (photo) selectGroup(photo.dataset.groupId, photo.dataset.photoId);
+  const group = event.target.closest('[data-open-group]');
+  if (group) selectGroup(group.dataset.openGroup);
+});
+groupsList.addEventListener('change', (event) => {
+  const checkbox = event.target.closest('[data-select-group]');
+  if (!checkbox) return;
+  if (checkbox.checked) state.selectedGroups.add(checkbox.dataset.selectGroup);
+  else state.selectedGroups.delete(checkbox.dataset.selectGroup);
+  renderOrganizer();
+});
+
+inspector.addEventListener('click', async (event) => {
+  const roleButton = event.target.closest('[data-role]');
+  if (roleButton) {
+    const group = state.groups.find((item) => item.id === state.activeGroupId);
+    const photo = group?.photos.find((item) => item.id === state.activePhotoId);
+    const role = roleButton.dataset.role;
+    if (photo && ['subject', 'label'].includes(role)) {
+      group.photos.forEach((item) => {
+        if (item !== photo && item.role === role) item.role = 'extra';
+      });
+    }
+    if (photo) photo.role = role;
+    renderOrganizer();
+    schedulePersistence();
+    showToast(`已指定为${ROLE_LABELS[role]}`);
+  }
+  if (event.target.closest('#splitPhotoButton')) splitActivePhoto();
+  if (event.target.closest('#ocrButton')) {
+    const group = state.groups.find((item) => item.id === state.activeGroupId);
+    const button = event.target.closest('#ocrButton');
+    button.disabled = true;
+    button.textContent = '正在读取展签…';
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    group.ocrDone = true;
+    renderOrganizer();
+    schedulePersistence();
+    showToast('已提取作者、作品名与年代，请确认识别结果');
+  }
+});
+inspector.addEventListener('input', (event) => {
+  if (!event.target.dataset.ocrField) return;
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  if (group) {
+    group.metadata[event.target.dataset.ocrField] = event.target.value;
+    schedulePersistence();
+  }
+});
+
+detailDialog.addEventListener('close', unlockBackground);
+correctionDialog.addEventListener('close', unlockBackground);
+detailDialog.addEventListener('click', (event) => {
+  if (event.target.closest('[data-detail-close]')) detailDialog.close();
+  const tab = event.target.closest('[data-detail-tab]');
+  if (tab) {
+    state.detailTab = tab.dataset.detailTab;
+    renderDetail();
+  }
+  if (event.target.closest('[data-zen]')) {
+    state.zen = !state.zen;
+    renderDetail();
+  }
+});
+
+$('#closeCorrection').addEventListener('click', () => correctionDialog.close());
+$('#resetPoints').addEventListener('click', () => {
+  const group = state.groups.find((item) => item.id === state.correction?.groupId);
+  const photo = group?.photos.find((item) => item.id === state.correction?.photoId);
+  state.correction.points = (photo?.points || defaultCorrectionPoints()).map((point) => ({ ...point }));
+  updateCorrectionPoints();
+});
+document.querySelectorAll('.corner-handle').forEach((handle) => handle.addEventListener('pointerdown', (event) => {
+  dragCorner = Number(handle.dataset.corner);
+  handle.setPointerCapture(event.pointerId);
+  event.preventDefault();
+}));
+correctionStage.addEventListener('pointermove', (event) => {
+  if (dragCorner === null || !state.correction) return;
+  const rect = correctionStage.getBoundingClientRect();
+  state.correction.points[dragCorner] = {
+    x: Math.max(0, Math.min(100, (event.clientX - rect.left) / rect.width * 100)),
+    y: Math.max(0, Math.min(100, (event.clientY - rect.top) / rect.height * 100)),
+  };
+  updateCorrectionPoints();
+});
+correctionStage.addEventListener('pointerup', () => { dragCorner = null; });
+correctionStage.addEventListener('pointercancel', () => { dragCorner = null; });
+$('#applyCorrection').addEventListener('click', applyCorrection);
+window.addEventListener('resize', fitCorrectionStage);
+window.addEventListener('resize', queueMasonryLayout);
+
+renderLibrary();
+restoration = restorePersistentState();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushPersistence();
+});
+window.addEventListener('pagehide', flushPersistence);
+
+export { state, renderLibrary };
