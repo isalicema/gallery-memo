@@ -101,9 +101,14 @@
           </div>
         </div>
 
+        <div class="photo-selection-bar" id="photoSelectionBar" hidden>
+          <span id="photoSelectionSummary">已选择 0 张照片</span>
+          <div><button class="text-button" id="clearPhotoSelection">取消选择</button><button class="button button-small button-primary" id="splitSelectedPhotos">将所选照片拆为新作品 <span>→</span></button></div>
+        </div>
+
         <div class="organizer-layout">
           <div class="groups-panel">
-            <div class="panel-caption"><span>作品分组</span><span>勾选多组后可合并</span></div>
+            <div class="panel-caption"><span>作品分组</span><span>Shift 连选照片 · 勾选作品可合并</span></div>
             <div id="groupsList" class="groups-list"></div>
           </div>
           <aside class="inspector" id="inspector" aria-label="照片检查器"></aside>

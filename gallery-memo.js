@@ -29,6 +29,8 @@ const state = {
   activeGroupId: null,
   activePhotoId: null,
   selectedGroups: new Set(),
+  selectedPhotos: new Set(),
+  lastSelectedPhoto: null,
   filter: 'all',
   density: 3,
   page: 0,
@@ -441,6 +443,8 @@ async function switchView(view) {
   await restoration;
   if (view === 'library' && state.editingWorkId) {
     state.editingWorkId = null;
+    state.selectedPhotos.clear();
+    state.lastSelectedPhoto = null;
     state.groups = [];
     state.activeGroupId = null;
     state.activePhotoId = null;
@@ -485,11 +489,12 @@ function renderOrganizer() {
   groupsList.innerHTML = state.groups.map((group, groupIndex) => {
     const status = groupStatus(group);
     const photos = group.photos.map((photo) => `
-      <button class="evidence-photo ${photo.id === state.activePhotoId ? 'is-current' : ''}" data-group-id="${group.id}" data-photo-id="${photo.id}" aria-label="查看${photoRoleText(photo)}">
+      <div class="evidence-photo ${photo.id === state.activePhotoId ? 'is-current' : ''} ${state.selectedPhotos.has(photo.id) ? 'is-selected' : ''}" data-group-id="${group.id}" data-photo-id="${photo.id}" role="button" tabindex="0" aria-label="查看${photoRoleText(photo)}">
+        <input class="photo-select" type="checkbox" data-select-photo="${photo.id}" data-photo-group="${group.id}" ${state.selectedPhotos.has(photo.id) ? 'checked' : ''} aria-label="选择${photoRoleText(photo)}">
         <img src="${photo.thumbnailSrc || photo.src}" alt="${photoRoleText(photo)}">
         <span class="photo-time">${photo.time}</span>
         <span class="photo-role ${photo.role === 'unassigned' ? 'unassigned' : ''}">${photoRoleText(photo)}</span>
-      </button>`).join('');
+      </div>`).join('');
     return `${groupIndex ? '<div class="timeline-gap">间隔 04:12</div>' : ''}
       <article class="work-group ${group.id === state.activeGroupId ? 'is-active' : ''} ${state.selectedGroups.has(group.id) ? 'is-selected' : ''}" data-group="${group.id}">
         <div class="group-header">
@@ -504,8 +509,15 @@ function renderOrganizer() {
         <div class="group-photos count-${group.photos.length}">${photos || '<p class="group-empty">此分组暂无照片</p>'}</div>
       </article>`;
   }).join('');
+  renderPhotoSelection();
   renderInspector();
   renderSaveReview();
+}
+
+function renderPhotoSelection() {
+  const count = state.selectedPhotos.size;
+  $('#photoSelectionBar').hidden = count === 0;
+  $('#photoSelectionSummary').textContent = `已选择 ${count} 张照片${count > 1 ? ' · 可一次拆成新作品' : ''}`;
 }
 
 function renderSaveReview() {
@@ -589,6 +601,8 @@ function mergeSelectedGroups() {
   target.photos = selected.flatMap((group) => group.photos);
   state.groups = state.groups.filter((group) => group.id === target.id || !state.selectedGroups.has(group.id));
   state.selectedGroups.clear();
+  state.selectedPhotos.clear();
+  state.lastSelectedPhoto = null;
   state.saveReview = false;
   state.inspectorPreview = 'original';
   state.activeGroupId = target.id;
@@ -609,6 +623,8 @@ function splitActivePhoto() {
   state.groups.splice(state.groups.indexOf(group) + 1, 0, newGroup);
   state.activeGroupId = id;
   state.activePhotoId = photo.id;
+  state.selectedPhotos.clear();
+  state.lastSelectedPhoto = null;
   state.saveReview = false;
   state.inspectorPreview = 'original';
   renderOrganizer();
@@ -663,6 +679,8 @@ async function handleFiles(files) {
     state.saveReview = false;
     state.inspectorPreview = 'original';
     state.selectedGroups.clear();
+    state.selectedPhotos.clear();
+    state.lastSelectedPhoto = null;
     state.activeGroupId = groups[0].id;
     state.activePhotoId = groups[0].photos[0].id;
     await switchView('organizer');
@@ -679,6 +697,51 @@ async function handleFiles(files) {
     uploadButton.textContent = '导入照片';
     $('#fileInput').value = '';
   }
+}
+
+function splitChosenPhotos() {
+  if (!state.selectedPhotos.size) return;
+  const chosen = [];
+  const sourceGroups = [];
+  let insertAfter = -1;
+  state.groups.forEach((group, groupIndex) => {
+    const selected = group.photos.filter((photo) => state.selectedPhotos.has(photo.id));
+    if (!selected.length) return;
+    sourceGroups.push(group);
+    chosen.push(...selected);
+    insertAfter = Math.max(insertAfter, groupIndex);
+    const subjectRemoved = group.photos.some((photo) => photo.role === 'subject' && state.selectedPhotos.has(photo.id));
+    if (subjectRemoved) {
+      group.corrected = false;
+      group.correctedSrc = null;
+      group.correctedAssetId = null;
+    }
+    group.photos = group.photos.filter((photo) => !state.selectedPhotos.has(photo.id));
+  });
+  if (!chosen.length) return;
+  const source = sourceGroups.length === 1 ? sourceGroups[0] : null;
+  const numericIds = state.groups.map((item) => Number(item.id.replace(/\D/g, '')) || 0);
+  const id = `A–${String(Math.max(0, ...numericIds) + 1).padStart(2, '0')}`;
+  state.groups = state.groups.filter((group) => group.photos.length > 0);
+  const newGroup = {
+    id,
+    photos: chosen,
+    workId: null,
+    metadata: source ? { ...source.metadata } : { title: '', artist: '', year: '', originalTitle: '', medium: '' },
+    ocrDone: source?.ocrDone || false,
+    corrected: false,
+    correctedSrc: null,
+  };
+  state.groups.splice(Math.min(insertAfter, state.groups.length), 0, newGroup);
+  state.selectedPhotos.clear();
+  state.lastSelectedPhoto = null;
+  state.activeGroupId = id;
+  state.activePhotoId = chosen[0].id;
+  state.saveReview = false;
+  state.inspectorPreview = 'original';
+  renderOrganizer();
+  schedulePersistence();
+  showToast(`已将 ${chosen.length} 张照片一次拆为 ${id}`);
 }
 
 function saveWorks() {
@@ -725,6 +788,8 @@ function saveWorks() {
   state.page = 0;
   state.visibleCount = 30;
   state.groups = [];
+  state.selectedPhotos.clear();
+  state.lastSelectedPhoto = null;
   state.saveReview = false;
   state.editingWorkId = null;
   state.activeGroupId = null;
@@ -841,6 +906,8 @@ async function startReedit(workId, photoId = null) {
   state.activeGroupId = work.id;
   state.activePhotoId = subject?.id || evidence[0].id;
   state.selectedGroups.clear();
+  state.selectedPhotos.clear();
+  state.lastSelectedPhoto = null;
   state.saveReview = false;
   state.inspectorPreview = work.corrected ? 'corrected' : 'original';
   await switchView('organizer');
@@ -1171,11 +1238,19 @@ $('#cancelSaveWorks').addEventListener('click', () => {
 $('#confirmSaveWorksButton').addEventListener('click', saveWorks);
 $('#uploadButton').addEventListener('click', () => $('#fileInput').click());
 $('#fileInput').addEventListener('change', (event) => handleFiles(event.target.files));
+$('#clearPhotoSelection').addEventListener('click', () => {
+  state.selectedPhotos.clear();
+  state.lastSelectedPhoto = null;
+  renderOrganizer();
+});
+$('#splitSelectedPhotos').addEventListener('click', splitChosenPhotos);
 $('#demoResetButton').addEventListener('click', async () => {
   $('#demoResetButton').disabled = true;
   demoGroupsPromise = buildDemoGroups();
   await ensureDemoGroups();
   state.selectedGroups.clear();
+  state.selectedPhotos.clear();
+  state.lastSelectedPhoto = null;
   state.activeGroupId = state.groups[0].id;
   state.activePhotoId = state.groups[0].photos[0].id;
   renderOrganizer();
@@ -1185,12 +1260,44 @@ $('#demoResetButton').addEventListener('click', async () => {
 });
 
 groupsList.addEventListener('click', (event) => {
+  if (event.target.closest('[data-select-photo]')) return;
   const photo = event.target.closest('[data-photo-id]');
   if (photo) selectGroup(photo.dataset.groupId, photo.dataset.photoId);
   const group = event.target.closest('[data-open-group]');
   if (group) selectGroup(group.dataset.openGroup);
 });
+groupsList.addEventListener('keydown', (event) => {
+  if (!['Enter', ' '].includes(event.key) || event.target.matches('input')) return;
+  const photo = event.target.closest('[data-photo-id]');
+  if (photo) {
+    event.preventDefault();
+    selectGroup(photo.dataset.groupId, photo.dataset.photoId);
+  }
+});
 groupsList.addEventListener('change', (event) => {
+  const photoCheckbox = event.target.closest('[data-select-photo]');
+  if (photoCheckbox) {
+    const photoId = photoCheckbox.dataset.selectPhoto;
+    const groupId = photoCheckbox.dataset.photoGroup;
+    const group = state.groups.find((item) => item.id === groupId);
+    const previous = state.lastSelectedPhoto;
+    if (group && event.shiftKey && previous?.groupId === groupId) {
+      const from = group.photos.findIndex((photo) => photo.id === previous.photoId);
+      const to = group.photos.findIndex((photo) => photo.id === photoId);
+      const start = Math.min(from, to);
+      const end = Math.max(from, to);
+      if (from >= 0 && to >= 0) {
+        group.photos.slice(start, end + 1).forEach((photo) => {
+          if (photoCheckbox.checked) state.selectedPhotos.add(photo.id);
+          else state.selectedPhotos.delete(photo.id);
+        });
+      }
+    } else if (photoCheckbox.checked) state.selectedPhotos.add(photoId);
+    else state.selectedPhotos.delete(photoId);
+    state.lastSelectedPhoto = { groupId, photoId };
+    renderOrganizer();
+    return;
+  }
   const checkbox = event.target.closest('[data-select-group]');
   if (!checkbox) return;
   if (checkbox.checked) state.selectedGroups.add(checkbox.dataset.selectGroup);

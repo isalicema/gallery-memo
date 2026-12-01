@@ -263,7 +263,14 @@ h1, h2, h3, p { margin-top: 0; }
 .group-photos { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 1px; padding: 1px 0 0; background: #e2ded5; }
 .group-photos.count-1 { grid-template-columns: minmax(0, 180px) 1fr; }
 .group-photos.count-2 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.photo-selection-bar { margin: -4px 0 14px; padding: 9px 11px; display: flex; align-items: center; justify-content: space-between; gap: 15px; border-left: 2px solid var(--accent); background: #e5e0d5; }
+.photo-selection-bar > span { font-size: 10px; }
+.photo-selection-bar > div { display: flex; align-items: center; gap: 13px; }
 .evidence-photo { position: relative; min-width: 0; height: 123px; padding: 0; border: 0; overflow: hidden; background: #d9d5ca; }
+.photo-select { position: absolute; left: 7px; top: 7px; z-index: 4; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); opacity: .55; cursor: pointer; }
+.evidence-photo:hover .photo-select, .evidence-photo.is-selected .photo-select { opacity: 1; }
+.evidence-photo.is-selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+.evidence-photo.is-selected img { opacity: .72; }
 .evidence-photo img { width: 100%; height: 100%; object-fit: cover; opacity: .87; transition: transform .35s, opacity .25s; }
 .evidence-photo:hover img, .evidence-photo.is-current img { opacity: 1; transform: scale(1.035); }
 .evidence-photo.is-current::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--accent); pointer-events: none; }
@@ -541,6 +548,9 @@ dialog::backdrop { background: rgba(15,23,19,.76); backdrop-filter: blur(7px); }
   .evidence-photo { height: 100px; }
   .photo-role { left: 4px; bottom: 4px; padding: 3px 4px; font-size: 7px; }
   .photo-time { display: none; }
+  .photo-select { opacity: .85; }
+  .photo-selection-bar { align-items: flex-start; flex-direction: column; }
+  .photo-selection-bar > div { width: 100%; justify-content: space-between; }
   .panel-caption { font-size: 8px; }
   .inspector { display: block; }
   .inspector-preview { height: 220px; min-height: 0; }
