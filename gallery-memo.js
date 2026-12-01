@@ -749,6 +749,40 @@ function updateCorrectionPoints() {
   }
 }
 
+function hideCorrectionLoupe() {
+  $('#correctionLoupe').hidden = true;
+}
+
+function updateCorrectionLoupe(clientX, clientY) {
+  if (dragCorner === null || !state.correction?.sourceImage) return;
+  const loupe = $('#correctionLoupe');
+  const canvas = $('#loupeCanvas');
+  const image = state.correction.sourceImage;
+  const size = 180;
+  const stageRect = correctionStage.getBoundingClientRect();
+  const point = state.correction.points[dragCorner];
+  const sourceWidth = image.naturalWidth * 54 / stageRect.width;
+  const sourceHeight = image.naturalHeight * 54 / stageRect.height;
+  const centerX = point.x / 100 * image.naturalWidth;
+  const centerY = point.y / 100 * image.naturalHeight;
+  const sourceX = Math.max(0, Math.min(image.naturalWidth - sourceWidth, centerX - sourceWidth / 2));
+  const sourceY = Math.max(0, Math.min(image.naturalHeight - sourceHeight, centerY - sourceHeight / 2));
+  const context = canvas.getContext('2d');
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.clearRect(0, 0, size, size);
+  context.drawImage(image, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, size, size);
+  const margin = 14;
+  let left = clientX + 30;
+  let top = window.innerWidth <= 600 ? clientY - 215 : clientY - size / 2;
+  if (left + size > window.innerWidth - margin) left = clientX - size - 30;
+  left = Math.max(margin, Math.min(window.innerWidth - size - margin, left));
+  top = Math.max(margin, Math.min(window.innerHeight - size - margin, top));
+  loupe.style.left = `${left}px`;
+  loupe.style.top = `${top}px`;
+  loupe.hidden = false;
+}
+
 function fitCorrectionStage() {
   if (!state.correction || !correctionImage.naturalWidth) return;
   const area = $('.correction-canvas-area');
@@ -924,6 +958,7 @@ function warpPerspective(image, points) {
 
 async function applyCorrection() {
   if (!state.correction?.sourceImage) return;
+  hideCorrectionLoupe();
   const button = $('#applyCorrection');
   button.disabled = true;
   $('#processingNote').textContent = '正在逐像素重建作品…';
@@ -1103,6 +1138,7 @@ inspector.addEventListener('input', (event) => {
 
 detailDialog.addEventListener('close', unlockBackground);
 correctionDialog.addEventListener('close', unlockBackground);
+correctionDialog.addEventListener('close', hideCorrectionLoupe);
 detailDialog.addEventListener('click', (event) => {
   if (event.target.closest('[data-detail-close]')) detailDialog.close();
   const tab = event.target.closest('[data-detail-tab]');
@@ -1136,6 +1172,7 @@ $('#resetPoints').addEventListener('click', () => {
 document.querySelectorAll('.corner-handle').forEach((handle) => handle.addEventListener('pointerdown', (event) => {
   dragCorner = Number(handle.dataset.corner);
   handle.setPointerCapture(event.pointerId);
+  updateCorrectionLoupe(event.clientX, event.clientY);
   event.preventDefault();
 }));
 correctionStage.addEventListener('pointermove', (event) => {
@@ -1146,9 +1183,10 @@ correctionStage.addEventListener('pointermove', (event) => {
     y: Math.max(0, Math.min(100, (event.clientY - rect.top) / rect.height * 100)),
   };
   updateCorrectionPoints();
+  updateCorrectionLoupe(event.clientX, event.clientY);
 });
-correctionStage.addEventListener('pointerup', () => { dragCorner = null; });
-correctionStage.addEventListener('pointercancel', () => { dragCorner = null; });
+correctionStage.addEventListener('pointerup', () => { dragCorner = null; hideCorrectionLoupe(); });
+correctionStage.addEventListener('pointercancel', () => { dragCorner = null; hideCorrectionLoupe(); });
 $('#applyCorrection').addEventListener('click', applyCorrection);
 window.addEventListener('resize', fitCorrectionStage);
 window.addEventListener('resize', queueMasonryLayout);

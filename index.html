@@ -137,7 +137,8 @@
             <button class="corner-handle" data-corner="2" aria-label="右下角"></button>
             <button class="corner-handle" data-corner="3" aria-label="左下角"></button>
           </div>
-          <p class="canvas-hint">拖动四个角点，使边框贴合作品边缘</p>
+          <p class="canvas-hint">拖动四个角点，使边框贴合作品边缘 · 拖动时显示局部放大镜</p>
+          <div class="correction-loupe" id="correctionLoupe" role="img" aria-label="角点局部放大预览" hidden><canvas id="loupeCanvas" width="180" height="180"></canvas><span>3×</span></div>
         </div>
         <aside class="correction-panel">
           <p class="panel-kicker" id="correctionWorkId">WORK A–01</p>

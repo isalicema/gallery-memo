@@ -374,6 +374,13 @@ dialog::backdrop { background: rgba(15,23,19,.76); backdrop-filter: blur(7px); }
 .corner-handle::after { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: #fff2df; }
 .corner-handle:active { cursor: grabbing; box-shadow: 0 0 0 9px rgba(201,85,55,.22); }
 .canvas-hint { margin: 17px 0 0; color: #78887e; font-size: 9px; letter-spacing: .05em; }
+.correction-loupe { position: fixed; z-index: 50; width: 180px; height: 180px; border: 2px solid #f0b08f; border-radius: 50%; overflow: hidden; background: #17211d; box-shadow: 0 12px 42px rgba(0,0,0,.42), 0 0 0 6px rgba(201,85,55,.18); pointer-events: none; animation: loupe-in .16s ease-out; }
+.correction-loupe canvas { width: 100%; height: 100%; }
+.correction-loupe::before, .correction-loupe::after { content: ""; position: absolute; z-index: 2; background: rgba(255,241,222,.8); pointer-events: none; }
+.correction-loupe::before { left: 50%; top: 18px; bottom: 18px; width: 1px; }
+.correction-loupe::after { top: 50%; left: 18px; right: 18px; height: 1px; }
+.correction-loupe > span { position: absolute; right: 23px; bottom: 18px; z-index: 3; padding: 3px 5px; color: #fff4e6; background: rgba(24,34,29,.8); font-family: var(--mono); font-size: 8px; }
+@keyframes loupe-in { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
 .correction-panel { padding: 38px 28px; background: #202c27; border-left: 1px solid #35413b; }
 .panel-kicker { color: var(--accent); font-family: var(--mono); font-size: 9px; letter-spacing: .12em; }
 .correction-panel h3 { margin: 28px 0 12px; font-family: var(--serif); font-size: 26px; font-weight: 400; }

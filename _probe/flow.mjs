@@ -12,7 +12,7 @@ const checks = [];
 function watch(page) {
   page.on('pageerror', (error) => errors.push(String(error)));
   page.on('console', (message) => {
-    if (message.type() === 'error') errors.push(message.text());
+    if (message.type() === 'error') errors.push(`${message.text()} @ ${message.location().url || 'unknown'}`);
   });
 }
 
@@ -139,8 +139,15 @@ const before = await firstHandle.getAttribute('style');
 const bounds = await firstHandle.boundingBox();
 await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
 await page.mouse.down();
+assert.equal(await page.locator('#correctionLoupe').isVisible(), true);
+const loupeBounds = await page.locator('#correctionLoupe').boundingBox();
+assert.ok(loupeBounds.x >= 0 && loupeBounds.y >= 0 && loupeBounds.x + loupeBounds.width <= 1440 && loupeBounds.y + loupeBounds.height <= 1000);
+assert.ok(await page.locator('#loupeCanvas').evaluate((canvas) => canvas.getContext('2d').getImageData(90, 90, 1, 1).data[3] > 0));
 await page.mouse.move(bounds.x + bounds.width / 2 + 13, bounds.y + bounds.height / 2 + 9, { steps: 5 });
+await page.waitForTimeout(200);
+await page.screenshot({ path: join(SHOTS, 'desktop-13-correction-loupe.png') });
 await page.mouse.up();
+assert.equal(await page.locator('#correctionLoupe').isVisible(), false);
 assert.notEqual(await firstHandle.getAttribute('style'), before);
 await page.locator('#resetPoints').click();
 const artPointsStyle = await firstHandle.getAttribute('style');
@@ -332,7 +339,18 @@ await mobile.screenshot({ path: join(SHOTS, 'mobile-02-organizer.png'), fullPage
 await mobile.locator('#correctButton').click();
 await mobile.locator('#correctionDialog').waitFor({ state: 'visible' });
 await mobile.locator('#correctionImage').evaluate((image) => image.decode());
+await mobile.waitForFunction(() => !document.querySelector('#applyCorrection').disabled);
 await mobile.screenshot({ path: join(SHOTS, 'mobile-03-correction.png'), fullPage: true });
+const mobileHandleBounds = await mobile.locator('[data-corner="0"]').boundingBox();
+await mobile.mouse.move(mobileHandleBounds.x + mobileHandleBounds.width / 2, mobileHandleBounds.y + mobileHandleBounds.height / 2);
+await mobile.mouse.down();
+assert.equal(await mobile.locator('#correctionLoupe').isVisible(), true);
+await mobile.waitForFunction(() => Number(getComputedStyle(document.querySelector('#correctionLoupe')).opacity) > 0.99);
+const mobileLoupeBounds = await mobile.locator('#correctionLoupe').boundingBox();
+assert.ok(mobileLoupeBounds.x >= 0 && mobileLoupeBounds.y >= 0 && mobileLoupeBounds.x + mobileLoupeBounds.width <= 390);
+await mobile.screenshot({ path: join(SHOTS, 'mobile-06-correction-loupe.png') });
+await mobile.mouse.up();
+assert.equal(await mobile.locator('#correctionLoupe').isVisible(), false);
 assert.equal(await mobile.locator('.corner-handle').count(), 4);
 pass('390px 作品库、整理台与校正页无横向溢出');
 await mobile.close();
