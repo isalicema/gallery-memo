@@ -1,4 +1,5 @@
 import { loadAppState, saveAppState } from './src/persistence.js';
+import { clonePoints, detectArtworkFrames } from './src/boundary-detection.js';
 
 const ASSETS = './assets/';
 const PAGE_SIZE = 100;
@@ -198,13 +199,15 @@ function createSubjectPhoto(image, work, index) {
     [width / 2, height / 2],
     [-width / 2, height / 2],
   ];
-  const points = localPoints.map(([x, y]) => {
+  const projectPoints = (sourcePoints) => sourcePoints.map(([x, y]) => {
     const point = matrix.transformPoint(new DOMPoint(x, y));
     return { x: point.x / 12, y: point.y / 9 };
   });
+  const points = projectPoints(localPoints);
+  const framePoints = projectPoints(localPoints.map(([x, y]) => [x + Math.sign(x) * 13, y + Math.sign(y) * 13]));
   context.restore();
   addPhotoGrain(context, 1200, 900, index + 2);
-  return { src: canvas.toDataURL('image/jpeg', .91), points };
+  return { src: canvas.toDataURL('image/jpeg', .91), points, framePoints };
 }
 
 function createContextPhoto(image, work, index) {
@@ -313,6 +316,8 @@ async function buildDemoGroups() {
         role,
         src: generated.src,
         points: generated.points || null,
+        framePoints: generated.framePoints || null,
+        hasLabel: false,
         time: definition.times[photoIndex],
       });
     }
@@ -613,6 +618,7 @@ async function handleFiles(files) {
     currentGroup.photos.push({
       id: `${currentGroup.id}-P${currentGroup.photos.length + 1}`,
       role: 'unassigned',
+      hasLabel: false,
       src: URL.createObjectURL(file),
       points: null,
       time: new Date(file.lastModified).toLocaleTimeString('zh-CN', { hour12: false }),
@@ -756,6 +762,41 @@ function fitCorrectionStage() {
   updateCorrectionPoints();
 }
 
+async function initializeCorrectionFrames(photo) {
+  const correction = state.correction;
+  if (!correction) return;
+  let frames;
+  let initialFrames;
+  let status;
+  if (photo.savedPoints && photo.correctionFrames) {
+    frames = { art: clonePoints(photo.correctionFrames.art), frame: clonePoints(photo.correctionFrames.frame) };
+    initialFrames = photo.autoFrames ? { art: clonePoints(photo.autoFrames.art), frame: clonePoints(photo.autoFrames.frame) } : { art: clonePoints(photo.correctionFrames.art), frame: clonePoints(photo.correctionFrames.frame) };
+    correction.points = clonePoints(photo.savedPoints);
+    status = '已恢复上次校正角点，可继续微调';
+  } else {
+    if (photo.points && photo.framePoints) {
+      initialFrames = { art: clonePoints(photo.points), frame: clonePoints(photo.framePoints) };
+      status = '已自动定位作品边界，请核对并微调';
+    } else {
+      $('#detectionStatus').textContent = '正在自动估计作品边界…';
+      const detected = await detectArtworkFrames(correction.sourceImage);
+      initialFrames = { art: detected.artPoints, frame: detected.framePoints };
+      status = detected.detection === 'auto'
+        ? '已自动估计作品边界，请核对并微调'
+        : '未能可靠识别边界，已取整幅作品，请手动调整';
+    }
+    frames = { art: clonePoints(initialFrames.art), frame: clonePoints(initialFrames.frame) };
+    correction.points = clonePoints(frames[correction.includeFrame ? 'frame' : 'art']);
+  }
+  if (state.correction !== correction) return;
+  correction.frames = frames;
+  correction.initialFrames = initialFrames;
+  $('#includeFrame').checked = correction.includeFrame;
+  $('#detectionStatus').textContent = status;
+  $('#applyCorrection').disabled = false;
+  updateCorrectionPoints();
+}
+
 function openCorrection() {
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   const photo = group?.photos.find((item) => item.role === 'subject');
@@ -764,13 +805,23 @@ function openCorrection() {
     return;
   }
   state.activePhotoId = photo.id;
-  state.correction = { groupId: group.id, photoId: photo.id, points: (photo.points || defaultCorrectionPoints()).map((point) => ({ ...point })) };
+  state.correction = {
+    groupId: group.id,
+    photoId: photo.id,
+    points: clonePoints(photo.savedPoints || photo.points || defaultCorrectionPoints()),
+    includeFrame: photo.includeFrame === true,
+    frames: null,
+    initialFrames: null,
+  };
   $('#correctionWorkId').textContent = `WORK ${group.id}`;
-  $('#processingNote').textContent = '计算在当前浏览器内完成';
-  $('#applyCorrection').disabled = false;
-  correctionImage.onload = () => {
+  $('#processingNote').textContent = '自动定位与透视计算均在当前浏览器内完成';
+  $('#detectionStatus').textContent = '正在准备作品边界…';
+  $('#applyCorrection').disabled = true;
+  correctionImage.onload = async () => {
+    if (!state.correction) return;
     state.correction.sourceImage = correctionImage;
     fitCorrectionStage();
+    await initializeCorrectionFrames(photo);
   };
   correctionImage.src = photo.src;
   lockBackground();
@@ -878,8 +929,15 @@ async function applyCorrection() {
   $('#processingNote').textContent = '正在逐像素重建作品…';
   await new Promise((resolve) => setTimeout(resolve, 60));
   try {
+    const mode = state.correction.includeFrame ? 'frame' : 'art';
+    state.correction.frames[mode] = clonePoints(state.correction.points);
     const correctedSrc = warpPerspective(state.correction.sourceImage, state.correction.points);
     const group = state.groups.find((item) => item.id === state.correction.groupId);
+    const photo = group.photos.find((item) => item.id === state.correction.photoId);
+    photo.savedPoints = clonePoints(state.correction.points);
+    photo.correctionFrames = { art: clonePoints(state.correction.frames.art), frame: clonePoints(state.correction.frames.frame) };
+    photo.autoFrames = { art: clonePoints(state.correction.initialFrames.art), frame: clonePoints(state.correction.initialFrames.frame) };
+    photo.includeFrame = state.correction.includeFrame;
     group.corrected = true;
     group.correctedSrc = correctedSrc;
     state.inspectorPreview = 'corrected';
@@ -1059,10 +1117,20 @@ detailDialog.addEventListener('click', (event) => {
 });
 
 $('#closeCorrection').addEventListener('click', () => correctionDialog.close());
+$('#includeFrame').addEventListener('change', (event) => {
+  if (!state.correction?.frames) return;
+  const previousMode = state.correction.includeFrame ? 'frame' : 'art';
+  state.correction.frames[previousMode] = clonePoints(state.correction.points);
+  state.correction.includeFrame = event.target.checked;
+  const nextMode = state.correction.includeFrame ? 'frame' : 'art';
+  state.correction.points = clonePoints(state.correction.frames[nextMode]);
+  updateCorrectionPoints();
+});
 $('#resetPoints').addEventListener('click', () => {
-  const group = state.groups.find((item) => item.id === state.correction?.groupId);
-  const photo = group?.photos.find((item) => item.id === state.correction?.photoId);
-  state.correction.points = (photo?.points || defaultCorrectionPoints()).map((point) => ({ ...point }));
+  if (!state.correction?.initialFrames) return;
+  const mode = state.correction.includeFrame ? 'frame' : 'art';
+  state.correction.points = clonePoints(state.correction.initialFrames[mode]);
+  state.correction.frames[mode] = clonePoints(state.correction.points);
   updateCorrectionPoints();
 });
 document.querySelectorAll('.corner-handle').forEach((handle) => handle.addEventListener('pointerdown', (event) => {

@@ -144,8 +144,10 @@
           <h3>四点透视校正</h3>
           <p>保留作品，去掉墙面与拍摄角度。原片不会被修改。</p>
           <div class="correction-order"><span>01</span>左上 <i>→</i> <span>02</span>右上 <i>→</i><span>03</span>右下 <i>→</i><span>04</span>左下</div>
+          <label class="frame-option"><input type="checkbox" id="includeFrame"><span><strong>保留原画框</strong><small>使用含框角点；也可以分别微调两种模式</small></span></label>
           <div class="output-spec"><span>输出</span><strong id="outputSize">—</strong><small>JPEG · 原片另行保留</small></div>
-          <button class="text-button reset-points" id="resetPoints">重置角点 ↺</button>
+          <p class="detection-status" id="detectionStatus">打开时自动定位作品边界</p>
+          <button class="text-button reset-points" id="resetPoints">重置为自动角点 ↺</button>
           <button class="button button-accent" id="applyCorrection">应用校正 <span>→</span></button>
           <p class="processing-note" id="processingNote">计算在当前浏览器内完成</p>
         </aside>
