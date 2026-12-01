@@ -115,6 +115,15 @@ assert.equal(await page.locator('.detail-shell.is-zen').count(), 1);
 await page.locator('.zen-exit').click();
 await page.locator('[data-detail-close]').first().click();
 pass('桌面图片区滚动、作品详情、现场证据与欣赏模式可用');
+await page.locator('[data-work-id="W-001"]').click();
+await page.locator('.detail-topbar').click({ position: { x: 180, y: 20 } });
+assert.equal(await page.locator('#detailDialog').isVisible(), true);
+const dialogRect = await page.locator('#detailDialog').boundingBox();
+await page.mouse.click(dialogRect.x - 12, dialogRect.y - 12);
+await page.locator('#detailDialog').waitFor({ state: 'hidden' });
+assert.equal(await page.locator('#libraryView').isVisible(), true);
+await page.waitForFunction(() => !document.documentElement.classList.contains('modal-open'));
+pass('点击毛玻璃返回作品库且弹层内部不误关闭');
 
 await page.locator('.library-header [data-action="organizer"]').click();
 await page.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });

@@ -1241,6 +1241,14 @@ evidenceDialog.addEventListener('close', unlockBackground);
 correctionDialog.addEventListener('close', unlockBackground);
 correctionDialog.addEventListener('close', hideCorrectionLoupe);
 detailDialog.addEventListener('click', async (event) => {
+  if (event.target === detailDialog) {
+    const rect = detailDialog.getBoundingClientRect();
+    const outside = event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+    if (outside) {
+      detailDialog.close();
+      return;
+    }
+  }
   const evidenceButton = event.target.closest('[data-evidence-photo-id]');
   if (evidenceButton) openEvidence(evidenceButton.dataset.evidencePhotoId);
   if (event.target.closest('[data-reedit-work]')) {
