@@ -35,3 +35,11 @@ npm run probe
 - `main` 保持可运行、可测试；协作改动优先使用独立分支。
 - 提交前检查 `git status`，不提交 `node_modules`、截图、日志和本地环境文件。
 - 每个阶段完成时更新 README 的当前状态、验证结果和下一步。
+
+## Git 提交署名
+
+- 保持实际项目所有者 `isalicema` 为 commit author，不篡改历史提交。
+- Kimi Code 参与完成的新提交，在 commit message 末尾添加：
+  `Co-authored-by: Kimi Agent <317908118+kimi-agent-bot@users.noreply.github.com>`
+- 该地址对应 GitHub 账号 [`kimi-agent-bot`](https://github.com/kimi-agent-bot)，用户 ID 为 `317908118`。
+- 不把 bot 设置为本地 Git author；bot 只作为共同作者署名。
