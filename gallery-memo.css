@@ -278,6 +278,10 @@ h1, h2, h3, p { margin-top: 0; }
 .inspector-heading { display: flex; justify-content: space-between; align-items: center; padding: 14px 15px; border-bottom: 1px solid var(--line); }
 .inspector-heading strong { font-family: var(--serif); font-size: 15px; font-weight: 500; }
 .inspector-heading span { color: var(--ink-faint); font-family: var(--mono); font-size: 8px; }
+.preview-switch { margin: 13px 13px 0; display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); }
+.preview-switch button { padding: 7px; border: 0; background: transparent; color: var(--ink-faint); font-size: 8px; }
+.preview-switch button + button { border-left: 1px solid var(--line); }
+.preview-switch button.is-active { color: #fff; background: var(--forest); }
 .inspector-preview { position: relative; height: 190px; margin: 13px; overflow: hidden; background: #d8d3c7; }
 .inspector-preview img { width: 100%; height: 100%; object-fit: contain; }
 .inspector-section { padding: 0 15px 15px; }
@@ -286,6 +290,10 @@ h1, h2, h3, p { margin-top: 0; }
 .role-switch button { padding: 8px 2px; border: 0; border-right: 1px solid var(--line); background: transparent; font-size: 9px; }
 .role-switch button:last-child { border-right: 0; }
 .role-switch button.is-active { color: #fff; background: var(--forest); }
+.label-presence { margin-top: 12px; padding: 10px; display: flex; align-items: flex-start; gap: 9px; border: 1px solid var(--line); cursor: pointer; }
+.label-presence input { margin: 2px 0 0; accent-color: var(--accent); }
+.label-presence strong { display: block; font-size: 9px; font-weight: 500; }
+.label-presence small { display: block; margin-top: 4px; color: var(--ink-faint); font-size: 8px; line-height: 1.5; }
 .photo-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
 .photo-actions .text-button { color: var(--ink-soft); font-size: 9px; }
 .ocr-block { margin: 0 13px 13px; padding: 13px; border: 1px dashed var(--line-dark); background: #efede6; }
@@ -299,7 +307,10 @@ h1, h2, h3, p { margin-top: 0; }
 .ocr-field input { width: 100%; padding: 5px 0; border: 0; border-bottom: 1px solid var(--line); outline: 0; background: transparent; font-family: var(--serif); font-size: 12px; }
 .ocr-field input:focus { border-color: var(--accent); }
 .ocr-source { margin: 10px 0 0; color: #6c7c6d; font-size: 8px; }
-.organizer-bottom-bar { position: sticky; bottom: 0; z-index: 10; margin-top: 18px; padding: 12px 0; display: flex; align-items: center; justify-content: space-between; gap: 20px; border-top: 1px solid var(--line); background: rgba(241,238,230,.94); backdrop-filter: blur(10px); }
+.organizer-bottom-bar { position: static; margin-top: 18px; padding: 16px 0 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; border-top: 1px solid var(--line); background: transparent; }
+.save-review { width: 100%; padding: 13px 15px; display: flex; align-items: center; justify-content: space-between; gap: 18px; border-left: 2px solid var(--accent); background: #e5e0d5; }
+.save-review p { margin: 0; color: var(--ink); font-size: 10px; line-height: 1.7; }
+.save-review > div { display: flex; gap: 8px; flex: 0 0 auto; }
 .organizer-bottom-bar p { margin: 0; color: var(--ink-faint); font-size: 9px; }
 .privacy-icon { margin-right: 5px; color: var(--accent); }
 
@@ -502,8 +513,10 @@ dialog::backdrop { background: rgba(15,23,19,.76); backdrop-filter: blur(7px); }
   .inspector { display: block; }
   .inspector-preview { height: 220px; min-height: 0; }
   .ocr-block { margin-top: 0; }
-  .organizer-bottom-bar p { display: none; }
+  .organizer-bottom-bar > p { display: none; }
   .organizer-bottom-bar { justify-content: flex-end; }
+  .save-review { align-items: flex-start; flex-direction: column; }
+  .save-review p { display: block; }
   .detail-dialog { width: 100vw; height: 100vh; max-height: none; margin: 0; }
   .detail-shell { grid-template-rows: 52px 1fr; }
   .detail-main { display: block; height: 100%; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; background: var(--paper); }

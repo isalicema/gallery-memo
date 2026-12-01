@@ -108,7 +108,14 @@
           </div>
           <aside class="inspector" id="inspector" aria-label="照片检查器"></aside>
         </div>
-        <div class="organizer-bottom-bar"><p><span class="privacy-icon">⌁</span> 实验页仅在浏览器内生成演示结果</p><button class="button button-primary" id="saveWorksButton">确认作品入库 <span>→</span></button></div>
+        <div class="organizer-bottom-bar">
+          <p><span class="privacy-icon">⌁</span> <span id="saveSummary">原片与现场证据都会保留</span></p>
+          <button class="button button-primary" id="saveWorksButton">检查并完成入库 <span>→</span></button>
+          <div class="save-review" id="saveReview" hidden>
+            <p id="saveReviewText"></p>
+            <div><button class="button button-small button-quiet" id="cancelSaveWorks">继续整理</button><button class="button button-small button-primary" id="confirmSaveWorksButton">确认入库 <span>→</span></button></div>
+          </div>
+        </div>
       </section>
     </main>
   </div>

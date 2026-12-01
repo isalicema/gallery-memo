@@ -35,6 +35,8 @@ const state = {
   detailTab: 'work',
   zen: false,
   correction: null,
+  inspectorPreview: 'original',
+  saveReview: false,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -439,9 +441,18 @@ async function switchView(view) {
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
+function photoHasLabel(photo) {
+  return photo.role === 'label' || photo.hasLabel === true;
+}
+
+function photoRoleText(photo) {
+  const base = ROLE_LABELS[photo.role] || ROLE_LABELS.unassigned;
+  return photo.role !== 'label' && photo.hasLabel ? `${base}＋展签` : base;
+}
+
 function groupStatus(group) {
   const hasSubject = group.photos.some((photo) => photo.role === 'subject');
-  const hasLabel = group.photos.some((photo) => photo.role === 'label');
+  const hasLabel = group.photos.some(photoHasLabel);
   if (hasSubject && hasLabel) return { text: '证据完整', complete: true };
   if (hasSubject) return { text: '无展签', complete: false };
   return { text: '待指定主体', complete: false };
@@ -455,10 +466,10 @@ function renderOrganizer() {
   groupsList.innerHTML = state.groups.map((group, groupIndex) => {
     const status = groupStatus(group);
     const photos = group.photos.map((photo) => `
-      <button class="evidence-photo ${photo.id === state.activePhotoId ? 'is-current' : ''}" data-group-id="${group.id}" data-photo-id="${photo.id}" aria-label="查看${ROLE_LABELS[photo.role]}">
-        <img src="${photo.src}" alt="${ROLE_LABELS[photo.role]}">
+      <button class="evidence-photo ${photo.id === state.activePhotoId ? 'is-current' : ''}" data-group-id="${group.id}" data-photo-id="${photo.id}" aria-label="查看${photoRoleText(photo)}">
+        <img src="${photo.src}" alt="${photoRoleText(photo)}">
         <span class="photo-time">${photo.time}</span>
-        <span class="photo-role ${photo.role === 'unassigned' ? 'unassigned' : ''}">${ROLE_LABELS[photo.role]}</span>
+        <span class="photo-role ${photo.role === 'unassigned' ? 'unassigned' : ''}">${photoRoleText(photo)}</span>
       </button>`).join('');
     return `${groupIndex ? '<div class="timeline-gap">间隔 04:12</div>' : ''}
       <article class="work-group ${group.id === state.activeGroupId ? 'is-active' : ''} ${state.selectedGroups.has(group.id) ? 'is-selected' : ''}" data-group="${group.id}">
@@ -475,6 +486,29 @@ function renderOrganizer() {
       </article>`;
   }).join('');
   renderInspector();
+  renderSaveReview();
+}
+
+function renderSaveReview() {
+  const correctedCount = state.groups.filter((group) => group.corrected).length;
+  $('#saveSummary').textContent = `${state.groups.length} 件作品待入库 · ${correctedCount} 件已校正 · 原片都会保留`;
+  $('#saveWorksButton').hidden = state.saveReview;
+  $('#saveReview').hidden = !state.saveReview;
+  if (state.saveReview) {
+    const uncorrected = state.groups.length - correctedCount;
+    $('#saveReviewText').textContent = `将创建 ${state.groups.length} 件作品。${uncorrected ? `${uncorrected} 件尚未校正，会使用当前主体图。` : '所有作品均已校正。'} 确认入库？`;
+  }
+}
+
+function reviewSaveWorks() {
+  if (!state.groups.length) return;
+  const missingSubject = state.groups.filter((group) => !group.photos.some((photo) => photo.role === 'subject'));
+  if (missingSubject.length) {
+    showToast(`${missingSubject.map((group) => group.id).join('、')} 尚未指定作品主体`);
+    return;
+  }
+  state.saveReview = true;
+  renderSaveReview();
 }
 
 function renderInspector() {
@@ -485,23 +519,29 @@ function renderInspector() {
     return;
   }
   state.activePhotoId = photo.id;
+  const groupHasLabel = group.photos.some(photoHasLabel);
+  const canCompare = photo.role === 'subject' && group.corrected && group.correctedSrc;
+  const showCorrected = canCompare && state.inspectorPreview === 'corrected';
+  const previewSrc = showCorrected ? group.correctedSrc : photo.src;
   let ocrContent;
-  if (group.ocrDone || !group.photos.some((item) => item.role === 'label')) {
+  if (group.ocrDone || !groupHasLabel) {
     ocrContent = `<div class="ocr-fields">
       ${[['title', '作品名'], ['artist', '作者'], ['year', '年代']].map(([field, label]) => `<div class="ocr-field"><label>${label}</label><input data-ocr-field="${field}" value="${escapeHTML(group.metadata[field] || '')}" placeholder="待确认"></div>`).join('')}
       <p class="ocr-source">${group.ocrDone ? '✓ 展签确认 · 演示 OCR 结果，可手动修正' : '暂无展签 · 当前信息由用户填写'}</p>
     </div>`;
-  } else if (photo.role === 'label') {
-    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>从展签提取身份</strong><p>演示将回填作者、作品名与年代<br>不会上传这张照片</p></div></div><button class="button button-small button-outline ocr-button" id="ocrButton">识别展签 · 演示</button>`;
+  } else if (photoHasLabel(photo)) {
+    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>识别这张照片中的展签</strong><p>主体照片也可以直接用于 OCR<br>演示模式不会上传照片</p></div></div><button class="button button-small button-outline ocr-button" id="ocrButton">识别展签 · 演示</button>`;
   } else {
-    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>展签信息尚未读取</strong><p>选择组内的展签照片，提取作者与作品名</p></div></div>`;
+    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>展签信息尚未读取</strong><p>选择组内包含展签的照片，提取作者与作品名</p></div></div>`;
   }
   inspector.innerHTML = `
     <div class="inspector-heading"><strong>照片检查器</strong><span>${group.id} / ${photo.id.split('-').at(-1)}</span></div>
-    <div class="inspector-preview"><img src="${photo.src}" alt="${ROLE_LABELS[photo.role]}预览"></div>
+    ${canCompare ? `<div class="preview-switch" role="group" aria-label="校正前后对照"><button data-preview-mode="original" class="${showCorrected ? '' : 'is-active'}">现场原片</button><button data-preview-mode="corrected" class="${showCorrected ? 'is-active' : ''}">校正后</button></div>` : ''}
+    <div class="inspector-preview"><img src="${previewSrc}" alt="${showCorrected ? '校正后作品' : `${photoRoleText(photo)}预览`}"></div>
     <div class="inspector-section">
-      <span class="field-label">这张照片是</span>
+      <span class="field-label">主要用途</span>
       <div class="role-switch">${['subject', 'context', 'label', 'extra'].map((role) => `<button data-role="${role}" class="${photo.role === role ? 'is-active' : ''}">${ROLE_LABELS[role].replace('作品', '').replace('现场', '')}</button>`).join('')}</div>
+      <label class="label-presence"><input type="checkbox" id="containsLabel" ${photoHasLabel(photo) ? 'checked' : ''}><span><strong>这张照片包含展签</strong><small>不改变主要用途，可直接用于 OCR</small></span></label>
       <div class="photo-actions"><span class="field-label" style="margin:0">${photo.time}</span>${group.photos.length > 1 ? '<button class="text-button" id="splitPhotoButton">拆为独立作品</button>' : ''}</div>
     </div>
     <div class="ocr-block">${ocrContent}</div>`;
@@ -512,6 +552,8 @@ function selectGroup(groupId, photoId = null) {
   if (!group) return;
   state.activeGroupId = groupId;
   state.activePhotoId = photoId || group.photos[0]?.id || null;
+  state.inspectorPreview = 'original';
+  state.saveReview = false;
   renderOrganizer();
 }
 
@@ -522,6 +564,8 @@ function mergeSelectedGroups() {
   target.photos = selected.flatMap((group) => group.photos);
   state.groups = state.groups.filter((group) => group.id === target.id || !state.selectedGroups.has(group.id));
   state.selectedGroups.clear();
+  state.saveReview = false;
+  state.inspectorPreview = 'original';
   state.activeGroupId = target.id;
   state.activePhotoId = target.photos[0]?.id || null;
   renderOrganizer();
@@ -540,6 +584,8 @@ function splitActivePhoto() {
   state.groups.splice(state.groups.indexOf(group) + 1, 0, newGroup);
   state.activeGroupId = id;
   state.activePhotoId = photo.id;
+  state.saveReview = false;
+  state.inspectorPreview = 'original';
   renderOrganizer();
   schedulePersistence();
   showToast(`${photo.id} 已拆为 ${id}，可重新指定作品关系`);
@@ -574,6 +620,8 @@ async function handleFiles(files) {
     previousTime = file.lastModified;
   }
   state.groups = groups;
+  state.saveReview = false;
+  state.inspectorPreview = 'original';
   state.selectedGroups.clear();
   state.activeGroupId = groups[0].id;
   state.activePhotoId = groups[0].photos[0].id;
@@ -611,6 +659,7 @@ function saveWorks() {
   state.page = 0;
   state.visibleCount = 30;
   state.groups = [];
+  state.saveReview = false;
   state.activeGroupId = null;
   state.activePhotoId = null;
   demoGroupsPromise = null;
@@ -629,7 +678,7 @@ function renderDetail() {
   const evidence = getWorkEvidence(work);
   let tabContent;
   if (state.detailTab === 'evidence') {
-    tabContent = `<div class="evidence-grid">${evidence.map((photo) => `<figure class="evidence-item"><img src="${photo.src}" alt="${ROLE_LABELS[photo.role]}"><figcaption><span>${ROLE_LABELS[photo.role]}</span><span>${photo.time}</span></figcaption></figure>`).join('')}</div>`;
+    tabContent = `<div class="evidence-grid">${evidence.map((photo) => `<figure class="evidence-item"><img src="${photo.src}" alt="${ROLE_LABELS[photo.role]}"><figcaption><span>${photoRoleText(photo)}</span><span>${photo.time}</span></figcaption></figure>`).join('')}</div>`;
   } else if (state.detailTab === 'record') {
     tabContent = `<div class="process-record">
       <div class="process-step"><strong>现场原片已保留</strong><p>${evidence.length} 张照片作为这件作品的原始证据，不会被处理图替代。</p></div>
@@ -833,10 +882,12 @@ async function applyCorrection() {
     const group = state.groups.find((item) => item.id === state.correction.groupId);
     group.corrected = true;
     group.correctedSrc = correctedSrc;
+    state.inspectorPreview = 'corrected';
+    state.saveReview = false;
     correctionDialog.close();
     renderOrganizer();
     schedulePersistence();
-    showToast(`${group.id} 已完成透视校正，原片保持不变`);
+    showToast(`${group.id} 已生成校正图，可在右侧对照现场原片`);
   } catch (error) {
     $('#processingNote').textContent = error.message;
     button.disabled = false;
@@ -898,7 +949,12 @@ const loadObserver = new IntersectionObserver((entries) => {
 loadObserver.observe($('#scrollSentinel'));
 $('#mergeButton').addEventListener('click', mergeSelectedGroups);
 $('#correctButton').addEventListener('click', openCorrection);
-$('#saveWorksButton').addEventListener('click', saveWorks);
+$('#saveWorksButton').addEventListener('click', reviewSaveWorks);
+$('#cancelSaveWorks').addEventListener('click', () => {
+  state.saveReview = false;
+  renderSaveReview();
+});
+$('#confirmSaveWorksButton').addEventListener('click', saveWorks);
 $('#uploadButton').addEventListener('click', () => $('#fileInput').click());
 $('#fileInput').addEventListener('change', (event) => handleFiles(event.target.files));
 $('#demoResetButton').addEventListener('click', async () => {
@@ -939,10 +995,20 @@ inspector.addEventListener('click', async (event) => {
         if (item !== photo && item.role === role) item.role = 'extra';
       });
     }
-    if (photo) photo.role = role;
+    if (photo) {
+      photo.role = role;
+      if (role === 'label') photo.hasLabel = true;
+      state.inspectorPreview = 'original';
+      state.saveReview = false;
+    }
     renderOrganizer();
     schedulePersistence();
     showToast(`已指定为${ROLE_LABELS[role]}`);
+  }
+  const previewMode = event.target.closest('[data-preview-mode]');
+  if (previewMode) {
+    state.inspectorPreview = previewMode.dataset.previewMode;
+    renderInspector();
   }
   if (event.target.closest('#splitPhotoButton')) splitActivePhoto();
   if (event.target.closest('#ocrButton')) {
@@ -956,6 +1022,17 @@ inspector.addEventListener('click', async (event) => {
     schedulePersistence();
     showToast('已提取作者、作品名与年代，请确认识别结果');
   }
+});
+inspector.addEventListener('change', (event) => {
+  if (event.target.id !== 'containsLabel') return;
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  const photo = group?.photos.find((item) => item.id === state.activePhotoId);
+  if (!photo) return;
+  photo.hasLabel = event.target.checked;
+  if (!photo.hasLabel && photo.role === 'label') photo.role = 'extra';
+  state.saveReview = false;
+  renderOrganizer();
+  schedulePersistence();
 });
 inspector.addEventListener('input', (event) => {
   if (!event.target.dataset.ocrField) return;
