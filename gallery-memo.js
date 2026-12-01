@@ -34,6 +34,9 @@ const state = {
   visibleCount: 30,
   detailWorkId: null,
   detailTab: 'work',
+  detailEvidencePhotoId: null,
+  evidenceZoom: false,
+  editingWorkId: null,
   zen: false,
   correction: null,
   inspectorPreview: 'original',
@@ -47,6 +50,7 @@ const artworkGrid = $('#artworkGrid');
 const groupsList = $('#groupsList');
 const inspector = $('#inspector');
 const detailDialog = $('#detailDialog');
+const evidenceDialog = $('#evidenceDialog');
 const correctionDialog = $('#correctionDialog');
 const correctionStage = $('#correctionStage');
 const correctionImage = $('#correctionImage');
@@ -109,6 +113,7 @@ async function restorePersistentState() {
       state.groups = persisted.groups;
       state.activeGroupId = persisted.meta?.activeGroupId || persisted.groups[0]?.id || null;
       state.activePhotoId = persisted.meta?.activePhotoId || persisted.groups[0]?.photos[0]?.id || null;
+      state.editingWorkId = persisted.meta?.editingWorkId || null;
       state.filter = persisted.meta?.filter || 'all';
       state.density = persisted.meta?.density || 3;
       state.page = persisted.meta?.page || 0;
@@ -433,6 +438,14 @@ function goToPage(page) {
 
 async function switchView(view) {
   await restoration;
+  if (view === 'library' && state.editingWorkId) {
+    state.editingWorkId = null;
+    state.groups = [];
+    state.activeGroupId = null;
+    state.activePhotoId = null;
+    demoGroupsPromise = null;
+    schedulePersistence();
+  }
   state.view = view;
   libraryView.hidden = view !== 'library';
   organizerView.hidden = view !== 'organizer';
@@ -496,12 +509,18 @@ function renderOrganizer() {
 
 function renderSaveReview() {
   const correctedCount = state.groups.filter((group) => group.corrected).length;
-  $('#saveSummary').textContent = `${state.groups.length} 件作品待入库 · ${correctedCount} 件已校正 · 原片都会保留`;
+  const editing = !!state.editingWorkId;
+  $('#saveSummary').textContent = editing
+    ? `正在重新整理 ${state.editingWorkId} · 原片与历史处理图都会保留`
+    : `${state.groups.length} 件作品待入库 · ${correctedCount} 件已校正 · 原片都会保留`;
   $('#saveWorksButton').hidden = state.saveReview;
+  $('#saveWorksButton').innerHTML = editing ? '检查并保存修改 <span>→</span>' : '检查并完成入库 <span>→</span>';
   $('#saveReview').hidden = !state.saveReview;
   if (state.saveReview) {
     const uncorrected = state.groups.length - correctedCount;
-    $('#saveReviewText').textContent = `将创建 ${state.groups.length} 件作品。${uncorrected ? `${uncorrected} 件尚未校正，会使用当前主体图。` : '所有作品均已校正。'} 确认入库？`;
+    $('#saveReviewText').textContent = editing
+      ? `将更新 ${state.editingWorkId}，不会重复创建原作品；主动拆出的照片可以形成新作品。确认保存？`
+      : `将创建 ${state.groups.length} 件作品。${uncorrected ? `${uncorrected} 件尚未校正，会使用当前主体图。` : '所有作品均已校正。'} 确认入库？`;
   }
 }
 
@@ -643,35 +662,54 @@ function saveWorks() {
     showToast(`${missingSubject.map((group) => group.id).join('、')} 尚未指定作品主体`);
     return;
   }
-  const newWorks = state.groups.map((group, index) => {
+  let addedCount = 0;
+  let updatedCount = 0;
+  let nextWorkNumber = state.works.length + 1;
+  state.groups.forEach((group, index) => {
+    const existing = group.workId ? state.works.find((work) => work.id === group.workId) : null;
     const subject = group.photos.find((photo) => photo.role === 'subject');
-    const workIndex = state.works.length + index + 1;
-    return {
-      id: `W-${String(workIndex).padStart(3, '0')}`,
+    const image = group.correctedSrc || subject.src;
+    const nextWork = {
+      ...existing,
       ...group.metadata,
-      title: group.metadata.title || `未命名作品 ${index + 1}`,
-      artist: group.metadata.artist || '作者待确认',
-      artistEn: group.metadata.artistEn || 'Unknown artist',
-      year: group.metadata.year || '年代未知',
-      image: group.correctedSrc || subject.src,
+      title: group.metadata.title || existing?.title || `未命名作品 ${index + 1}`,
+      artist: group.metadata.artist || existing?.artist || '作者待确认',
+      artistEn: group.metadata.artistEn || existing?.artistEn || 'Unknown artist',
+      year: group.metadata.year || existing?.year || '年代未知',
+      image,
       sourceCount: group.photos.length,
       evidence: group.photos,
-      filter: group.metadata.artist?.includes('莫奈') ? 'monet' : group.metadata.artist?.includes('梵高') ? 'gogh' : 'other',
+      filter: group.metadata.artist?.includes('莫奈') ? 'monet' : group.metadata.artist?.includes('梵高') ? 'gogh' : existing?.filter || 'other',
       status: group.ocrDone ? '展签确认' : '用户填写',
       corrected: group.corrected,
     };
+    if (!existing || image !== existing.image) delete nextWork.imageAssetId;
+    if (existing) {
+      nextWork.id = existing.id;
+      state.works[state.works.indexOf(existing)] = nextWork;
+      updatedCount += 1;
+    } else {
+      nextWork.id = `W-${String(nextWorkNumber).padStart(3, '0')}`;
+      nextWorkNumber += 1;
+      state.works.push(nextWork);
+      addedCount += 1;
+    }
   });
-  state.works.push(...newWorks);
   state.page = 0;
   state.visibleCount = 30;
   state.groups = [];
   state.saveReview = false;
+  state.editingWorkId = null;
   state.activeGroupId = null;
   state.activePhotoId = null;
   demoGroupsPromise = null;
   schedulePersistence();
   switchView('library');
-  showToast(`${newWorks.length} 件作品已进入收藏，现场证据已保留`);
+  const message = [
+    addedCount ? `新增 ${addedCount} 件作品` : '',
+    updatedCount ? `更新 ${updatedCount} 件作品` : '',
+  ].filter(Boolean).join('，');
+  showToast(`${message}，现场证据与原片均已保留`);
 }
 
 function getWorkEvidence(work) {
@@ -684,7 +722,7 @@ function renderDetail() {
   const evidence = getWorkEvidence(work);
   let tabContent;
   if (state.detailTab === 'evidence') {
-    tabContent = `<div class="evidence-grid">${evidence.map((photo) => `<figure class="evidence-item"><img src="${photo.src}" alt="${ROLE_LABELS[photo.role]}"><figcaption><span>${photoRoleText(photo)}</span><span>${photo.time}</span></figcaption></figure>`).join('')}</div>`;
+    tabContent = `<div class="evidence-grid">${evidence.map((photo) => `<button class="evidence-item" data-evidence-photo-id="${photo.id}" aria-label="放大查看${photoRoleText(photo)}"><img src="${photo.src}" alt="${photoRoleText(photo)}"><span class="evidence-caption"><span>${photoRoleText(photo)}</span><span>${photo.time}</span></span></button>`).join('')}</div>`;
   } else if (state.detailTab === 'record') {
     tabContent = `<div class="process-record">
       <div class="process-step"><strong>现场原片已保留</strong><p>${evidence.length} 张照片作为这件作品的原始证据，不会被处理图替代。</p></div>
@@ -712,7 +750,7 @@ function renderDetail() {
           <p class="detail-artist">${escapeHTML(work.artist)}</p>
           <div class="detail-tabs">${[['work', '作品信息'], ['evidence', '现场证据'], ['record', '处理记录']].map(([tab, label]) => `<button data-detail-tab="${tab}" class="${state.detailTab === tab ? 'is-active' : ''}">${label}</button>`).join('')}</div>
           ${tabContent}
-          <div class="detail-actions"><button class="button button-primary" data-zen>全屏欣赏</button><button class="button button-quiet" data-detail-close>返回作品库</button></div>
+          <div class="detail-actions"><button class="button button-primary" data-zen>全屏欣赏</button>${work.evidence?.some((photo) => photo.role === 'subject') ? '<button class="button button-quiet" data-reedit-work>重新整理 / 校正</button>' : ''}<button class="button button-quiet" data-detail-close>返回作品库</button></div>
         </aside>
       </div>
     </div>`;
@@ -725,6 +763,61 @@ function openDetail(workId) {
   renderDetail();
   lockBackground();
   detailDialog.showModal();
+}
+
+function renderEvidenceViewer() {
+  const work = state.works.find((item) => item.id === state.detailWorkId);
+  const photo = getWorkEvidence(work).find((item) => item.id === state.detailEvidencePhotoId);
+  if (!work || !photo) return;
+  $('#evidenceViewerTitle').textContent = `${work.id} · ${photoRoleText(photo)}`;
+  $('#evidenceSourceNote').textContent = work.evidence?.length ? '这是未经处理的真实输入照片' : '演示作品图 · 这条预置数据没有现场原片';
+  $('#evidenceViewerImage').src = photo.src;
+  $('#evidenceViewerStage').classList.toggle('is-original-size', state.evidenceZoom);
+  $('#evidenceZoomButton').textContent = state.evidenceZoom ? '适应屏幕' : '查看原始尺寸';
+  $('#reeditEvidenceButton').hidden = photo.role !== 'subject' || !work.evidence?.length;
+}
+
+function openEvidence(photoId) {
+  state.detailEvidencePhotoId = photoId;
+  state.evidenceZoom = false;
+  renderEvidenceViewer();
+  lockBackground();
+  evidenceDialog.showModal();
+}
+
+async function startReedit(workId, photoId = null) {
+  const work = state.works.find((item) => item.id === workId);
+  const evidence = work?.evidence;
+  if (!work || !evidence?.length) {
+    showToast('这件演示作品没有可重新编辑的现场原片');
+    return;
+  }
+  const subject = evidence.find((photo) => photo.id === photoId) || evidence.find((photo) => photo.role === 'subject');
+  state.editingWorkId = workId;
+  state.groups = [{
+    id: work.id,
+    workId: work.id,
+    photos: structuredClone(evidence),
+    metadata: {
+      title: work.title,
+      originalTitle: work.originalTitle,
+      artist: work.artist,
+      artistEn: work.artistEn,
+      year: work.year,
+      medium: work.medium,
+    },
+    ocrDone: work.status === '展签确认',
+    corrected: !!work.corrected,
+    correctedSrc: work.corrected ? work.image : null,
+    correctedAssetId: work.corrected ? work.imageAssetId || null : null,
+  }];
+  state.activeGroupId = work.id;
+  state.activePhotoId = subject?.id || evidence[0].id;
+  state.selectedGroups.clear();
+  state.saveReview = false;
+  state.inspectorPreview = work.corrected ? 'corrected' : 'original';
+  await switchView('organizer');
+  openCorrection();
 }
 
 function defaultCorrectionPoints() {
@@ -968,6 +1061,7 @@ async function applyCorrection() {
     state.correction.frames[mode] = clonePoints(state.correction.points);
     const correctedSrc = warpPerspective(state.correction.sourceImage, state.correction.points);
     const group = state.groups.find((item) => item.id === state.correction.groupId);
+    group.correctedAssetId = null;
     const photo = group.photos.find((item) => item.id === state.correction.photoId);
     photo.savedPoints = clonePoints(state.correction.points);
     photo.correctionFrames = { art: clonePoints(state.correction.frames.art), frame: clonePoints(state.correction.frames.frame) };
@@ -1089,7 +1183,13 @@ inspector.addEventListener('click', async (event) => {
       });
     }
     if (photo) {
+      const previousRole = photo.role;
       photo.role = role;
+      if (role === 'subject' && previousRole !== 'subject') {
+        group.corrected = false;
+        group.correctedSrc = null;
+        group.correctedAssetId = null;
+      }
       if (role === 'label') photo.hasLabel = true;
       state.inspectorPreview = 'original';
       state.saveReview = false;
@@ -1137,9 +1237,16 @@ inspector.addEventListener('input', (event) => {
 });
 
 detailDialog.addEventListener('close', unlockBackground);
+evidenceDialog.addEventListener('close', unlockBackground);
 correctionDialog.addEventListener('close', unlockBackground);
 correctionDialog.addEventListener('close', hideCorrectionLoupe);
-detailDialog.addEventListener('click', (event) => {
+detailDialog.addEventListener('click', async (event) => {
+  const evidenceButton = event.target.closest('[data-evidence-photo-id]');
+  if (evidenceButton) openEvidence(evidenceButton.dataset.evidencePhotoId);
+  if (event.target.closest('[data-reedit-work]')) {
+    detailDialog.close();
+    await startReedit(state.detailWorkId);
+  }
   if (event.target.closest('[data-detail-close]')) detailDialog.close();
   const tab = event.target.closest('[data-detail-tab]');
   if (tab) {
@@ -1152,6 +1259,20 @@ detailDialog.addEventListener('click', (event) => {
   }
 });
 
+evidenceDialog.addEventListener('click', async (event) => {
+  if (event.target.closest('[data-evidence-close]')) evidenceDialog.close();
+});
+$('#evidenceZoomButton').addEventListener('click', () => {
+  state.evidenceZoom = !state.evidenceZoom;
+  renderEvidenceViewer();
+});
+$('#reeditEvidenceButton').addEventListener('click', async () => {
+  const workId = state.detailWorkId;
+  const photoId = state.detailEvidencePhotoId;
+  evidenceDialog.close();
+  detailDialog.close();
+  await startReedit(workId, photoId);
+});
 $('#closeCorrection').addEventListener('click', () => correctionDialog.close());
 $('#includeFrame').addEventListener('change', (event) => {
   if (!state.correction?.frames) return;

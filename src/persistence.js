@@ -99,6 +99,7 @@ function saveNow(state) {
       meta: {
         activeGroupId: state.activeGroupId,
         activePhotoId: state.activePhotoId,
+        editingWorkId: state.editingWorkId,
         filter: state.filter,
         density: state.density,
         page: state.page,

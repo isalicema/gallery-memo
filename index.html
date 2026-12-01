@@ -124,6 +124,14 @@
     <div id="detailContent"></div>
   </dialog>
 
+  <dialog id="evidenceDialog" class="evidence-dialog">
+    <div class="evidence-viewer-shell">
+      <header class="evidence-viewer-header"><div><p class="eyebrow">SOURCE PHOTOGRAPH</p><strong id="evidenceViewerTitle">现场原片</strong></div><button class="icon-button light" data-evidence-close aria-label="关闭原图">×</button></header>
+      <div class="evidence-viewer-stage" id="evidenceViewerStage"><img id="evidenceViewerImage" alt="现场原始照片"></div>
+      <footer class="evidence-viewer-footer"><p id="evidenceSourceNote">这是未经处理的真实输入照片</p><div><button class="button button-quiet" id="evidenceZoomButton">查看原始尺寸</button><button class="button button-accent" id="reeditEvidenceButton">重新校正这张照片 <span>→</span></button></div></footer>
+    </div>
+  </dialog>
+
   <dialog id="correctionDialog" class="correction-dialog">
     <div class="correction-shell">
       <header class="correction-header"><div><p class="eyebrow">MANUAL RECTIFICATION</p><h2>把现场照片，还原成作品。</h2></div><button class="icon-button light" id="closeCorrection" aria-label="关闭校正">×</button></header>

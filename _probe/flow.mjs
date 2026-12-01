@@ -30,6 +30,14 @@ function pass(name) {
   console.log(`PASS ${name}`);
 }
 
+async function closePage(page) {
+  await page.evaluate(() => {
+    document.querySelectorAll('img[loading="lazy"]').forEach((image) => { image.loading = 'eager'; });
+  });
+  await page.waitForLoadState('networkidle');
+  await page.close();
+}
+
 const page = await makePage({ width: 1440, height: 1000 });
 assert.equal(await page.locator('.artwork-card').count(), 6);
 await page.screenshot({ path: join(SHOTS, 'desktop-01-library.png'), fullPage: true });
@@ -196,7 +204,35 @@ await page.locator('[data-work-id="W-007"]').click();
 await page.locator('[data-detail-tab="evidence"]').click();
 assert.equal(await page.locator('.evidence-item').count(), 3);
 await page.screenshot({ path: join(SHOTS, 'desktop-05-corrected-work.png') });
+const imageBeforeReedit = await page.locator('.detail-artboard > img').getAttribute('src');
+await page.locator('[data-evidence-photo-id]').first().click();
+await page.locator('#evidenceDialog').waitFor({ state: 'visible' });
+const originalEvidenceSrc = await page.locator('#evidenceViewerImage').getAttribute('src');
+await page.locator('#evidenceZoomButton').click();
+assert.equal(await page.locator('#evidenceViewerStage').getAttribute('class'), 'evidence-viewer-stage is-original-size');
+await page.screenshot({ path: join(SHOTS, 'desktop-14-evidence-viewer.png') });
+await page.locator('#reeditEvidenceButton').click();
+await page.locator('#correctionDialog').waitFor({ state: 'visible' });
+await page.waitForFunction(() => !document.querySelector('#applyCorrection').disabled);
+assert.match(await page.locator('#detectionStatus').textContent(), /恢复上次/);
+assert.equal(await page.locator('#includeFrame').isChecked(), true);
+await page.locator('#includeFrame').uncheck();
+await page.locator('#applyCorrection').click();
+await page.locator('#correctionDialog').waitFor({ state: 'hidden', timeout: 30000 });
+await page.locator('#saveWorksButton').click();
+await page.locator('#saveReview').waitFor({ state: 'visible' });
+assert.match(await page.locator('#saveReviewText').textContent(), /不会重复创建/);
+await page.locator('#confirmSaveWorksButton').click();
+await page.locator('#libraryView').waitFor({ state: 'visible' });
+assert.equal(await page.locator('.artwork-card').count(), 10);
+await page.locator('[data-work-id="W-007"]').click();
+assert.notEqual(await page.locator('.detail-artboard > img').getAttribute('src'), imageBeforeReedit);
+await page.locator('[data-detail-tab="evidence"]').click();
+await page.locator('[data-evidence-photo-id]').first().click();
+assert.equal(await page.locator('#evidenceViewerImage').getAttribute('src'), originalEvidenceSrc);
+await page.locator('[data-evidence-close]').click();
 await page.locator('[data-detail-close]').first().click();
+pass('现场原图放大、原作品重新校正、去框更新且原片不变');
 await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
 await page.waitForTimeout(2800);
 await page.screenshot({ path: join(SHOTS, 'desktop-06-library-after-save.png'), fullPage: true });
@@ -237,7 +273,7 @@ assert.equal(await uploadPage.locator('.photo-role').filter({ hasText: '作品�
 assert.equal(await uploadPage.locator('.photo-role').filter({ hasText: '展签' }).count(), 1);
 assert.ok((await uploadPage.locator('.evidence-photo img').first().getAttribute('src')).startsWith('blob:'));
 pass('刷新后恢复本地文件Blob、分组与照片角色');
-await uploadPage.close();
+await closePage(uploadPage);
 
 const fallbackPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 await fallbackPage.addInitScript(() => {
@@ -266,7 +302,7 @@ assert.equal(await fallbackPage.locator('.evidence-photo').count(), 1);
 assert.ok((await fallbackPage.locator('.evidence-photo img').getAttribute('src')).startsWith('blob:'));
 assert.equal(await fallbackPage.locator('#containsLabel').isChecked(), true);
 pass('OPFS不可用时通过IndexedDB保存并恢复图片及多用途角色');
-await fallbackPage.close();
+await closePage(fallbackPage);
 
 const longPage = await makePage({ width: 1440, height: 900 });
 await longPage.evaluate(async () => {
@@ -304,7 +340,7 @@ for (let attempt = 0; attempt < 4 && await longPage.locator('.artwork-card').cou
 assert.ok(await longPage.locator('.artwork-card').count() >= 54);
 await longPage.waitForFunction(() => [...document.querySelectorAll('.artwork-card')].filter((card) => card.getBoundingClientRect().top < innerHeight).every((card) => card.style.getPropertyValue('--row-span')));
 pass('120 件作品滚动至 100 件后可翻页并返回，两列续载布局稳定');
-await longPage.close();
+await closePage(longPage);
 
 const mobile = await makePage({ width: 390, height: 844 }, true);
 assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
@@ -328,6 +364,14 @@ await mobile.waitForTimeout(250);
 assert.ok(await mobile.locator('.detail-main').evaluate((element) => element.scrollTop > 0));
 assert.equal(await mobile.evaluate(() => window.scrollY), backgroundScroll);
 await mobile.screenshot({ path: join(SHOTS, 'mobile-04-detail-scroll.png') });
+await mobile.locator('[data-detail-tab="evidence"]').click();
+await mobile.locator('[data-evidence-photo-id]').first().click();
+await mobile.locator('#evidenceDialog').waitFor({ state: 'visible' });
+assert.equal(await mobile.locator('#evidenceViewerImage').isVisible(), true);
+assert.match(await mobile.locator('#evidenceSourceNote').textContent(), /演示作品图/);
+await mobile.screenshot({ path: join(SHOTS, 'mobile-07-evidence.png') });
+await mobile.locator('[data-evidence-close]').click();
+await mobile.locator('#detailDialog').waitFor({ state: 'visible' });
 await mobile.locator('[data-detail-close]').first().click();
 await mobile.waitForFunction(() => !document.documentElement.classList.contains('modal-open'));
 assert.equal(await mobile.locator('html.modal-open').count(), 0);
@@ -353,7 +397,7 @@ await mobile.mouse.up();
 assert.equal(await mobile.locator('#correctionLoupe').isVisible(), false);
 assert.equal(await mobile.locator('.corner-handle').count(), 4);
 pass('390px 作品库、整理台与校正页无横向溢出');
-await mobile.close();
+await closePage(mobile);
 
 assert.deepEqual(errors, []);
 pass('全流程无浏览器脚本错误');
