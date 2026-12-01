@@ -2,9 +2,11 @@ import { chromium } from 'playwright-core';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { makeImportFixtures } from './fixtures.mjs';
 
 const SHOTS = fileURLToPath(new URL('../shots/', import.meta.url));
 const BASE = process.argv[2] || 'http://127.0.0.1:4174';
+const importFixtures = makeImportFixtures(SHOTS);
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const errors = [];
 const checks = [];
@@ -316,6 +318,66 @@ assert.ok((await fallbackPage.locator('.evidence-photo img').getAttribute('src')
 assert.equal(await fallbackPage.locator('#containsLabel').isChecked(), true);
 pass('OPFS不可用时通过IndexedDB保存并恢复图片及多用途角色');
 await closePage(fallbackPage);
+
+const exifPage = await makePage({ width: 1440, height: 1000 });
+await exifPage.locator('.library-header [data-action="organizer"]').click();
+await exifPage.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });
+await exifPage.locator('#fileInput').setInputFiles([...importFixtures.exif, importFixtures.corrupt]);
+await exifPage.locator('#batchSummary').filter({ hasText: '3 张照片 → 2 件作品' }).waitFor({ timeout: 60000 });
+assert.equal(await exifPage.locator('.work-group').count(), 2);
+assert.equal(await exifPage.locator('.evidence-photo').count(), 3);
+const exifState = await exifPage.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  return state.groups.map((group) => group.photos.map((photo) => ({
+    time: photo.time,
+    captureTimeSource: photo.captureTimeSource,
+    captureTimeRaw: photo.captureTimeRaw,
+    thumbnailSource: photo.thumbnailSource,
+    width: photo.width,
+    height: photo.height,
+    orientation: photo.orientation,
+  })));
+});
+assert.equal(JSON.stringify(exifState.flat().map((photo) => photo.time)), JSON.stringify(['14:32:08', '14:33:16', '14:50:00']));
+assert.ok(exifState.flat().every((photo) => photo.captureTimeSource === 'exif' && photo.captureTimeRaw));
+assert.ok(exifState.flat().every((photo) => photo.thumbnailSource === 'worker'));
+assert.ok(exifState[0][0].height > exifState[0][0].width);
+assert.equal(exifState[0][0].orientation, 6);
+assert.match(await exifPage.locator('#toast').textContent(), /1 张失败/);
+await exifPage.screenshot({ path: join(SHOTS, 'desktop-16-exif-groups.png'), fullPage: true });
+await exifPage.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await exifPage.reload({ waitUntil: 'networkidle' });
+await exifPage.locator('.library-header [data-action="organizer"]').click();
+await exifPage.locator('.work-group').first().waitFor({ state: 'visible' });
+assert.equal(await exifPage.locator('.work-group').count(), 2);
+assert.equal((await exifPage.locator('.photo-time').allTextContents()).join('|'), '14:32:08|14:33:16|14:50:00');
+pass('EXIF拍摄时间归组、旋转、Worker缩略图、损坏文件提示与刷新恢复可用');
+await closePage(exifPage);
+
+const heicPage = await makePage({ width: 1440, height: 1000 });
+await heicPage.locator('.library-header [data-action="organizer"]').click();
+await heicPage.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });
+await heicPage.locator('#fileInput').setInputFiles(importFixtures.heic);
+await heicPage.locator('#batchSummary').filter({ hasText: '1 张照片 → 1 件作品' }).waitFor({ timeout: 60000 });
+await heicPage.locator('.evidence-photo img').evaluate((image) => image.decode());
+const heicState = await heicPage.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  const photo = state.groups[0].photos[0];
+  return { formatConverted: photo.formatConverted, originalSrc: photo.originalSrc, src: photo.src, thumbnailSource: photo.thumbnailSource };
+});
+assert.equal(heicState.formatConverted, true);
+assert.notEqual(heicState.originalSrc, heicState.src);
+assert.equal(heicState.thumbnailSource, 'worker');
+assert.ok(await heicPage.locator('.evidence-photo img').evaluate((image) => image.naturalWidth > 0));
+await heicPage.screenshot({ path: join(SHOTS, 'desktop-17-heic-import.png'), fullPage: true });
+await heicPage.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await heicPage.reload({ waitUntil: 'networkidle' });
+await heicPage.locator('.library-header [data-action="organizer"]').click();
+await heicPage.locator('.evidence-photo img').first().waitFor({ state: 'visible' });
+await heicPage.locator('.evidence-photo img').evaluate((image) => image.decode());
+assert.ok(await heicPage.locator('.evidence-photo img').evaluate((image) => image.naturalWidth > 0));
+pass('HEIC本地JPEG预览、原片独立保留、Worker缩略图与刷新恢复可用');
+await closePage(heicPage);
 
 const longPage = await makePage({ width: 1440, height: 900 });
 await longPage.evaluate(async () => {

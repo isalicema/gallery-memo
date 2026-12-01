@@ -1,5 +1,6 @@
 import { loadAppState, saveAppState } from './src/persistence.js';
 import { clonePoints, detectArtworkFrames } from './src/boundary-detection.js';
+import { isImageCandidate, preparePhoto } from './src/photo-import.js';
 
 const ASSETS = './assets/';
 const PAGE_SIZE = 100;
@@ -359,7 +360,7 @@ function artworkCard(work, index) {
     <button class="artwork-open" data-work-id="${work.id}" aria-label="查看${escapeHTML(work.title)}">
       <div class="artwork-image-wrap">
         <span class="artwork-index">${work.id}</span>
-        <img src="${work.image}" alt="${escapeHTML(work.title)}" loading="lazy">
+        <img src="${work.thumbnail || work.image}" alt="${escapeHTML(work.title)}" loading="lazy">
         <span class="artwork-source-count">${work.sourceCount} 张现场证据</span>
       </div>
       <div class="artwork-meta">
@@ -485,7 +486,7 @@ function renderOrganizer() {
     const status = groupStatus(group);
     const photos = group.photos.map((photo) => `
       <button class="evidence-photo ${photo.id === state.activePhotoId ? 'is-current' : ''}" data-group-id="${group.id}" data-photo-id="${photo.id}" aria-label="查看${photoRoleText(photo)}">
-        <img src="${photo.src}" alt="${photoRoleText(photo)}">
+        <img src="${photo.thumbnailSrc || photo.src}" alt="${photoRoleText(photo)}">
         <span class="photo-time">${photo.time}</span>
         <span class="photo-role ${photo.role === 'unassigned' ? 'unassigned' : ''}">${photoRoleText(photo)}</span>
       </button>`).join('');
@@ -616,43 +617,68 @@ function splitActivePhoto() {
 }
 
 async function handleFiles(files) {
-  const images = [...files].filter((file) => file.type.startsWith('image/')).sort((a, b) => a.lastModified - b.lastModified);
-  if (!images.length) return;
-  const groups = [];
-  let currentGroup;
-  let previousTime = null;
-  for (let index = 0; index < images.length; index += 1) {
-    const file = images[index];
-    if (!currentGroup || (previousTime && file.lastModified - previousTime > 120000)) {
-      currentGroup = {
-        id: `A–${String(groups.length + 1).padStart(2, '0')}`,
-        photos: [],
-        metadata: { title: '', artist: '', year: '', originalTitle: '', medium: '' },
-        ocrDone: false,
-        corrected: false,
-        correctedSrc: null,
-      };
-      groups.push(currentGroup);
-    }
-    currentGroup.photos.push({
-      id: `${currentGroup.id}-P${currentGroup.photos.length + 1}`,
-      role: 'unassigned',
-      hasLabel: false,
-      src: URL.createObjectURL(file),
-      points: null,
-      time: new Date(file.lastModified).toLocaleTimeString('zh-CN', { hour12: false }),
-    });
-    previousTime = file.lastModified;
+  const images = [...files].filter(isImageCandidate);
+  if (!images.length) {
+    showToast('没有找到可导入的图片文件');
+    return;
   }
-  state.groups = groups;
-  state.saveReview = false;
-  state.inspectorPreview = 'original';
-  state.selectedGroups.clear();
-  state.activeGroupId = groups[0].id;
-  state.activePhotoId = groups[0].photos[0].id;
-  await switchView('organizer');
-  schedulePersistence();
-  showToast(`已导入 ${images.length} 张照片，请指定主体与展签`);
+  const preparedPhotos = [];
+  const failures = [];
+  const uploadButton = $('#uploadButton');
+  uploadButton.disabled = true;
+  try {
+    for (let index = 0; index < images.length; index += 1) {
+      uploadButton.textContent = `正在读取 ${index + 1} / ${images.length}`;
+      $('#batchSummary').textContent = `正在读取照片 ${index + 1} / ${images.length} · EXIF、格式与缩略图`;
+      try {
+        preparedPhotos.push(await preparePhoto(images[index]));
+      } catch (error) {
+        failures.push(`${images[index].name}（${error.message}）`);
+      }
+    }
+    if (!preparedPhotos.length) {
+      showToast(`照片未能导入：${failures.join('、')}`);
+      return;
+    }
+    preparedPhotos.sort((a, b) => a.capturedAt - b.capturedAt);
+    const groups = [];
+    let previousTime = null;
+    preparedPhotos.forEach((photo) => {
+      if (!previousTime || photo.capturedAt - previousTime > 120000) {
+        groups.push({
+          id: `A–${String(groups.length + 1).padStart(2, '0')}`,
+          photos: [],
+          metadata: { title: '', artist: '', year: '', originalTitle: '', medium: '' },
+          ocrDone: false,
+          corrected: false,
+          correctedSrc: null,
+        });
+      }
+      const group = groups.at(-1);
+      group.photos.push({ ...photo, id: `${group.id}-P${group.photos.length + 1}` });
+      previousTime = photo.capturedAt;
+    });
+    state.groups = groups;
+    state.editingWorkId = null;
+    state.saveReview = false;
+    state.inspectorPreview = 'original';
+    state.selectedGroups.clear();
+    state.activeGroupId = groups[0].id;
+    state.activePhotoId = groups[0].photos[0].id;
+    await switchView('organizer');
+    schedulePersistence();
+    const convertedCount = preparedPhotos.filter((photo) => photo.formatConverted).length;
+    const details = [
+      `已按拍摄时间将 ${preparedPhotos.length} 张照片整理为 ${groups.length} 组`,
+      convertedCount ? `${convertedCount} 张 HEIC 已生成本地预览，原片保留` : '',
+      failures.length ? `${failures.length} 张失败：${failures.join('、')}` : '',
+    ].filter(Boolean).join('；');
+    showToast(details);
+  } finally {
+    uploadButton.disabled = false;
+    uploadButton.textContent = '导入照片';
+    $('#fileInput').value = '';
+  }
 }
 
 function saveWorks() {
@@ -677,6 +703,7 @@ function saveWorks() {
       artistEn: group.metadata.artistEn || existing?.artistEn || 'Unknown artist',
       year: group.metadata.year || existing?.year || '年代未知',
       image,
+      thumbnail: group.corrected ? null : subject.thumbnailSrc || existing?.thumbnail || null,
       sourceCount: group.photos.length,
       evidence: group.photos,
       filter: group.metadata.artist?.includes('莫奈') ? 'monet' : group.metadata.artist?.includes('梵高') ? 'gogh' : existing?.filter || 'other',
