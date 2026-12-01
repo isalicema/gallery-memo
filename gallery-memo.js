@@ -750,7 +750,7 @@ function renderDetail() {
           <p class="detail-artist">${escapeHTML(work.artist)}</p>
           <div class="detail-tabs">${[['work', '作品信息'], ['evidence', '现场证据'], ['record', '处理记录']].map(([tab, label]) => `<button data-detail-tab="${tab}" class="${state.detailTab === tab ? 'is-active' : ''}">${label}</button>`).join('')}</div>
           ${tabContent}
-          <div class="detail-actions"><button class="button button-primary" data-zen>全屏欣赏</button>${work.evidence?.some((photo) => photo.role === 'subject') ? '<button class="button button-quiet" data-reedit-work>重新整理 / 校正</button>' : ''}<button class="button button-quiet" data-detail-close>返回作品库</button></div>
+          <div class="detail-actions"><button class="button button-primary detail-primary-action" data-zen>全屏欣赏</button>${work.evidence?.some((photo) => photo.role === 'subject') ? '<button class="button button-quiet detail-edit-action" data-reedit-work>重新整理 / 校正</button>' : ''}<button class="detail-return-action" data-detail-close>← 返回作品库</button></div>
         </aside>
       </div>
     </div>`;
