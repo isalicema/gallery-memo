@@ -45,5 +45,7 @@ export function makeImportFixtures(shotsDirectory) {
   writeFileSync(corrupt, 'not a valid jpeg');
   const heic = join(shotsDirectory, 'iphone-sample.heic');
   execFileSync('sips', ['-s', 'format', 'heic', sourcePath, '--out', heic], { stdio: 'ignore' });
-  return { exif, corrupt, heic };
+  const blank = join(shotsDirectory, 'blank-label.png');
+  writeFileSync(blank, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=', 'base64'));
+  return { exif, corrupt, heic, blank };
 }

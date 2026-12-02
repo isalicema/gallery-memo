@@ -1,6 +1,7 @@
 import { loadAppState, saveAppState } from './src/persistence.js';
 import { clonePoints, detectArtworkFrames } from './src/boundary-detection.js';
 import { isImageCandidate, preparePhoto } from './src/photo-import.js';
+import { recognizeLabel } from './src/local-ocr.js';
 
 const ASSETS = './assets/';
 const PAGE_SIZE = 100;
@@ -47,6 +48,7 @@ const state = {
   shareLabelSource: null,
   shareLabelTargets: new Set(),
   contextPhoto: null,
+  ocrLanguage: 'eng+hye',
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -557,6 +559,22 @@ function reviewSaveWorks() {
   renderSaveReview();
 }
 
+function ocrLanguageSelector(group) {
+  const selected = group.ocrLanguage || state.ocrLanguage;
+  const options = [
+    ['eng+hye', 'English + Հայերեն'],
+    ['eng', 'English'],
+    ['hye', 'Հայերեն'],
+    ['chi_sim+eng', '中文 + English'],
+    ['rus+eng', 'Русский + English'],
+  ];
+  return `<label class="ocr-language"><span>识别语言</span><select id="ocrLanguage">${options.map(([value, label]) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`;
+}
+
+function ocrRawEditor(group) {
+  return `<div class="ocr-raw"><label for="ocrRawText">展签原文</label><textarea id="ocrRawText" rows="5" placeholder="识别原文会显示在这里">${escapeHTML(group.labelText || '')}</textarea><p class="ocr-source">✓ 本地 OCR${Number.isFinite(group.ocrConfidence) ? ` · 置信度 ${Math.round(group.ocrConfidence)}%` : ''} · 原文可修改</p><button class="text-button" id="ocrButton">重新识别</button></div>`;
+}
+
 function renderInspector() {
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   const photo = group?.photos.find((item) => item.id === state.activePhotoId) || group?.photos[0];
@@ -571,12 +589,12 @@ function renderInspector() {
   const previewSrc = showCorrected ? group.correctedSrc : photo.src;
   let ocrContent;
   if (group.ocrDone || !groupHasLabel) {
-    ocrContent = `<div class="ocr-fields">
+    ocrContent = `${group.ocrDone ? `${ocrLanguageSelector(group)}${ocrRawEditor(group)}` : ''}<div class="ocr-fields">
       ${[['title', '作品名'], ['artist', '作者'], ['year', '年代']].map(([field, label]) => `<div class="ocr-field"><label>${label}</label><input data-ocr-field="${field}" value="${escapeHTML(group.metadata[field] || '')}" placeholder="待确认"></div>`).join('')}
-      <p class="ocr-source">${group.ocrDone ? '✓ 展签确认 · 演示 OCR 结果，可手动修正' : '暂无展签 · 当前信息由用户填写'}</p>
+      <p class="ocr-source">${group.ocrDone ? '原文与字段均可人工修正' : '暂无展签 · 当前信息由用户填写'}</p>
     </div>`;
   } else if (photoHasLabel(photo)) {
-    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>识别这张照片中的展签</strong><p>主体照片也可以直接用于 OCR<br>演示模式不会上传照片</p></div></div><button class="button button-small button-outline ocr-button" id="ocrButton">识别展签 · 演示</button>`;
+    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>识别这张照片中的展签</strong><p>本地 OCR · 照片不会上传<br>首次使用需要下载语言包</p></div></div>${ocrLanguageSelector(group)}${group.ocrError ? `<p class="ocr-error">${escapeHTML(group.ocrError)}</p>` : ''}<button class="button button-small button-outline ocr-button" id="ocrButton">识别展签</button>`;
   } else {
     ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>展签信息尚未读取</strong><p>选择组内包含展签的照片，提取作者与作品名</p></div></div>`;
   }
@@ -866,6 +884,11 @@ function saveWorks() {
       filter: group.metadata.artist?.includes('莫奈') ? 'monet' : group.metadata.artist?.includes('梵高') ? 'gogh' : existing?.filter || 'other',
       status: group.ocrDone ? '展签确认' : '用户填写',
       corrected: group.corrected,
+      labelText: group.labelText || existing?.labelText || '',
+      ocrConfidence: group.ocrConfidence ?? existing?.ocrConfidence,
+      ocrLanguage: group.ocrLanguage || existing?.ocrLanguage,
+      ocrEngine: group.ocrEngine || existing?.ocrEngine,
+      ocrEdited: group.ocrEdited || existing?.ocrEdited || false,
     };
     if (!existing || image !== existing.image) delete nextWork.imageAssetId;
     if (existing) {
@@ -921,6 +944,7 @@ function renderDetail() {
       <div><dt>艺术家</dt><dd>${escapeHTML(work.artistEn || work.artist)}</dd></div>
       <div><dt>创作年代</dt><dd>${escapeHTML(work.year)}</dd></div>
       <div><dt>媒介</dt><dd>${escapeHTML(work.medium || '待确认')}</dd></div>
+      ${work.labelText ? `<div><dt>展签原文</dt><dd style="white-space:pre-wrap">${escapeHTML(work.labelText)}</dd></div>` : ''}
       <div><dt>观看记录</dt><dd>欧洲绘画 · 演示收藏<br>2026.11.18</dd></div>
       <div><dt>现场证据</dt><dd>${evidence.length} 张照片</dd></div>
     </dl><span class="source-badge">✓ ${work.status}</span>`;
@@ -1026,6 +1050,10 @@ function shareLabelWithTargets() {
       });
     }
     group.ocrDone = group.ocrDone || sourceGroup.ocrDone;
+    group.labelText = sourceGroup.labelText || group.labelText || '';
+    group.ocrConfidence = sourceGroup.ocrConfidence ?? group.ocrConfidence;
+    group.ocrLanguage = sourceGroup.ocrLanguage || group.ocrLanguage;
+    group.ocrEngine = sourceGroup.ocrEngine || group.ocrEngine;
     sharedCount += 1;
   });
   shareLabelDialog.close();
@@ -1057,6 +1085,11 @@ async function startReedit(workId, photoId = null) {
       medium: work.medium,
     },
     ocrDone: work.status === '展签确认',
+    labelText: work.labelText || '',
+    ocrConfidence: work.ocrConfidence,
+    ocrLanguage: work.ocrLanguage,
+    ocrEngine: work.ocrEngine,
+    ocrEdited: work.ocrEdited || false,
     corrected: !!work.corrected,
     correctedSrc: work.corrected ? work.image : null,
     correctedAssetId: work.corrected ? work.imageAssetId || null : null,
@@ -1545,17 +1578,41 @@ inspector.addEventListener('click', async (event) => {
   if (event.target.closest('#splitPhotoButton')) splitActivePhoto();
   if (event.target.closest('#ocrButton')) {
     const group = state.groups.find((item) => item.id === state.activeGroupId);
+    const photo = group?.photos.find((item) => item.id === state.activePhotoId);
     const button = event.target.closest('#ocrButton');
+    if (!group || !photo) return;
+    const language = $('#ocrLanguage')?.value || state.ocrLanguage;
+    state.ocrLanguage = language;
+    group.ocrError = null;
     button.disabled = true;
-    button.textContent = '正在读取展签…';
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    group.ocrDone = true;
-    renderOrganizer();
-    schedulePersistence();
-    showToast('已提取作者、作品名与年代，请确认识别结果');
+    button.textContent = '正在准备本地语言包…';
+    try {
+      const result = await recognizeLabel(photo, language, (message) => {
+        if (message.status === 'recognizing text') button.textContent = `正在识别文字 ${Math.round((message.progress || 0) * 100)}%`;
+      });
+      group.labelText = result.text;
+      group.ocrConfidence = result.confidence;
+      group.ocrLanguage = language;
+      group.ocrEngine = result.engine;
+      group.ocrAttempted = true;
+      group.ocrDone = !!result.text;
+      group.ocrError = result.text ? null : '没有识别到清晰文字，可换语言重试或手动填写';
+      renderOrganizer();
+      schedulePersistence();
+      showToast(result.text ? '本地 OCR 已完成，请核对原文与作品字段' : '未识别到文字，请检查展签清晰度或识别语言');
+    } catch (error) {
+      group.ocrDone = false;
+      group.ocrError = `识别失败：${error.message || '语言包或图片处理失败'}，可重试或手动填写`;
+      renderOrganizer();
+      showToast('OCR 未完成，照片仍保留在本地');
+    }
   }
 });
 inspector.addEventListener('change', (event) => {
+  if (event.target.id === 'ocrLanguage') {
+    state.ocrLanguage = event.target.value;
+    return;
+  }
   if (event.target.id !== 'containsLabel') return;
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   const photo = group?.photos.find((item) => item.id === state.activePhotoId);
@@ -1567,6 +1624,15 @@ inspector.addEventListener('change', (event) => {
   schedulePersistence();
 });
 inspector.addEventListener('input', (event) => {
+  if (event.target.id === 'ocrRawText') {
+    const group = state.groups.find((item) => item.id === state.activeGroupId);
+    if (group) {
+      group.labelText = event.target.value;
+      group.ocrEdited = true;
+      schedulePersistence();
+    }
+    return;
+  }
   if (!event.target.dataset.ocrField) return;
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   if (group) {
