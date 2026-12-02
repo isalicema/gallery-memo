@@ -46,6 +46,7 @@ const state = {
   saveReview: false,
   shareLabelSource: null,
   shareLabelTargets: new Set(),
+  contextPhoto: null,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -65,6 +66,9 @@ let demoGroupsPromise;
 let dragCorner = null;
 let modalLocks = 0;
 let masonryFrame = null;
+let longPressTimer = null;
+let longPressOrigin = null;
+let suppressPhotoClickUntil = 0;
 let saveTimer = null;
 let saveRevision = 0;
 let persistenceReady = false;
@@ -444,6 +448,7 @@ function goToPage(page) {
 
 async function switchView(view) {
   await restoration;
+  closePhotoContextMenu();
   if (view === 'library' && state.editingWorkId) {
     state.editingWorkId = null;
     state.selectedPhotos.clear();
@@ -586,6 +591,50 @@ function renderInspector() {
       <div class="photo-actions"><span class="field-label" style="margin:0">${photo.time}</span><span class="photo-action-links"><button class="text-button" id="addLinkedWorkButton">一图多作</button>${photoHasLabel(photo) ? '<button class="text-button" id="shareLabelButton">共享展签</button>' : ''}${group.photos.length > 1 ? '<button class="text-button" id="splitPhotoButton">拆为独立作品</button>' : ''}</span></div>
     </div>
     <div class="ocr-block">${ocrContent}</div>`;
+}
+
+function closePhotoContextMenu() {
+  $('#photoContextMenu').hidden = true;
+}
+
+function openPhotoContextMenu(groupId, photoId, clientX, clientY) {
+  selectGroup(groupId, photoId);
+  state.contextPhoto = { groupId, photoId };
+  const group = state.groups.find((item) => item.id === groupId);
+  const photo = group?.photos.find((item) => item.id === photoId);
+  const menu = $('#photoContextMenu');
+  $('#contextPhotoLabel').textContent = `${groupId} · ${photo?.time || '照片操作'}`;
+  menu.querySelector('[data-photo-action="share"]').disabled = !photoHasLabel(photo);
+  menu.querySelector('[data-photo-action="split"]').disabled = !group || group.photos.length < 2;
+  menu.hidden = false;
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(10, Math.min(window.innerWidth - rect.width - 10, clientX))}px`;
+  menu.style.top = `${Math.max(10, Math.min(window.innerHeight - rect.height - 10, clientY))}px`;
+  requestAnimationFrame(() => menu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }));
+}
+
+function correctContextPhoto() {
+  const target = state.contextPhoto;
+  const group = state.groups.find((item) => item.id === target?.groupId);
+  const photo = group?.photos.find((item) => item.id === target?.photoId);
+  if (!group || !photo) return;
+  if (photo.role !== 'subject') {
+    group.photos.forEach((item) => {
+      if (item !== photo && item.role === 'subject') item.role = 'extra';
+    });
+    photo.role = 'subject';
+    group.corrected = false;
+    group.correctedSrc = null;
+    group.correctedAssetId = null;
+    schedulePersistence();
+  }
+  openCorrection();
+}
+
+function clearLongPress() {
+  clearTimeout(longPressTimer);
+  longPressTimer = null;
+  longPressOrigin = null;
 }
 
 function selectGroup(groupId, photoId = null) {
@@ -1353,6 +1402,25 @@ $('#clearPhotoSelection').addEventListener('click', () => {
   renderOrganizer();
 });
 $('#splitSelectedPhotos').addEventListener('click', splitChosenPhotos);
+$('#photoContextMenu').addEventListener('click', (event) => {
+  const item = event.target.closest('[data-photo-action]');
+  if (!item || item.disabled) return;
+  const action = item.dataset.photoAction;
+  closePhotoContextMenu();
+  if (action === 'correct') correctContextPhoto();
+  if (action === 'share') openShareLabel();
+  if (action === 'linked') addLinkedWork();
+  if (action === 'split') splitActivePhoto();
+});
+document.addEventListener('click', (event) => {
+  if (Date.now() < suppressPhotoClickUntil) return;
+  if (!$('#photoContextMenu').hidden && !event.target.closest('#photoContextMenu')) closePhotoContextMenu();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closePhotoContextMenu();
+});
+document.addEventListener('scroll', closePhotoContextMenu, true);
+window.addEventListener('resize', closePhotoContextMenu);
 $('#demoResetButton').addEventListener('click', async () => {
   $('#demoResetButton').disabled = true;
   demoGroupsPromise = buildDemoGroups();
@@ -1368,7 +1436,33 @@ $('#demoResetButton').addEventListener('click', async () => {
   showToast('演示批次已恢复为 4 件作品、9 张照片');
 });
 
+groupsList.addEventListener('contextmenu', (event) => {
+  const photo = event.target.closest('[data-photo-id]');
+  if (!photo) return;
+  event.preventDefault();
+  openPhotoContextMenu(photo.dataset.groupId, photo.dataset.photoId, event.clientX, event.clientY);
+});
+groupsList.addEventListener('pointerdown', (event) => {
+  if (event.pointerType !== 'touch' || event.button !== 0 || event.target.closest('input')) return;
+  const photo = event.target.closest('[data-photo-id]');
+  if (!photo) return;
+  clearLongPress();
+  longPressOrigin = { x: event.clientX, y: event.clientY, groupId: photo.dataset.groupId, photoId: photo.dataset.photoId };
+  longPressTimer = setTimeout(() => {
+    suppressPhotoClickUntil = Date.now() + 800;
+    openPhotoContextMenu(photo.dataset.groupId, photo.dataset.photoId, event.clientX, event.clientY);
+  }, 560);
+});
+groupsList.addEventListener('pointermove', (event) => {
+  if (longPressOrigin && Math.hypot(event.clientX - longPressOrigin.x, event.clientY - longPressOrigin.y) > 10) clearLongPress();
+});
+groupsList.addEventListener('pointerup', clearLongPress);
+groupsList.addEventListener('pointercancel', clearLongPress);
 groupsList.addEventListener('click', (event) => {
+  if (Date.now() < suppressPhotoClickUntil) {
+    event.preventDefault();
+    return;
+  }
   if (event.target.closest('[data-select-photo]')) return;
   const photo = event.target.closest('[data-photo-id]');
   if (photo) selectGroup(photo.dataset.groupId, photo.dataset.photoId);

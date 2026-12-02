@@ -179,6 +179,13 @@
     </div>
   </dialog>
 
+  <div class="photo-context-menu" id="photoContextMenu" role="menu" aria-label="照片快捷操作" hidden>
+    <p id="contextPhotoLabel">照片操作</p>
+    <button role="menuitem" data-photo-action="correct">校正照片 <span>⌁</span></button>
+    <button role="menuitem" data-photo-action="share">共享展签 <span>↗</span></button>
+    <button role="menuitem" data-photo-action="linked">一图多作 <span>＋</span></button>
+    <button role="menuitem" data-photo-action="split">拆为独立作品 <span>⇥</span></button>
+  </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="./gallery-memo.js"></script>
 </body>
