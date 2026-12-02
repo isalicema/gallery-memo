@@ -45,14 +45,16 @@ async function serializePhoto(photo) {
 async function serializeWork(work) {
   await persistSource(work, 'image', 'imageAssetId');
   await persistSource(work, 'thumbnail', 'thumbnailAssetId');
-  const clone = withoutLocalSource(withoutLocalSource(work, 'image'), 'thumbnail');
+  await persistSource(work, 'tonalBaseSrc', 'tonalBaseAssetId');
+  const clone = withoutLocalSource(withoutLocalSource(withoutLocalSource(work, 'image'), 'thumbnail'), 'tonalBaseSrc');
   clone.evidence = work.evidence ? await Promise.all(work.evidence.map(serializePhoto)) : [];
   return clone;
 }
 
 async function serializeGroup(group) {
   await persistSource(group, 'correctedSrc', 'correctedAssetId');
-  const clone = withoutLocalSource(group, 'correctedSrc');
+  await persistSource(group, 'tonalBaseSrc', 'tonalBaseAssetId');
+  const clone = withoutLocalSource(withoutLocalSource(group, 'correctedSrc'), 'tonalBaseSrc');
   clone.photos = await Promise.all(group.photos.map(serializePhoto));
   return clone;
 }
@@ -77,12 +79,14 @@ async function hydratePhoto(photo) {
 async function hydrateWork(work) {
   await hydrateSource(work, 'image', 'imageAssetId');
   if (work.thumbnailAssetId) await hydrateSource(work, 'thumbnail', 'thumbnailAssetId');
+  if (work.tonalBaseAssetId) await hydrateSource(work, 'tonalBaseSrc', 'tonalBaseAssetId');
   work.evidence = await Promise.all((work.evidence || []).map(hydratePhoto));
   return work;
 }
 
 async function hydrateGroup(group) {
   if (group.correctedAssetId) await hydrateSource(group, 'correctedSrc', 'correctedAssetId');
+  if (group.tonalBaseAssetId) await hydrateSource(group, 'tonalBaseSrc', 'tonalBaseAssetId');
   group.photos = await Promise.all(group.photos.map(hydratePhoto));
   return group;
 }

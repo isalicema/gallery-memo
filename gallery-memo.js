@@ -1,6 +1,7 @@
 import { loadAppState, saveAppState } from './src/persistence.js';
 import { clonePoints, detectArtworkFrames } from './src/boundary-detection.js';
 import { isImageCandidate, preparePhoto } from './src/photo-import.js';
+import { generateThumbnail } from './src/image-pipeline.js';
 import { recognizeLabel } from './src/local-ocr.js';
 import { applyOcrFields } from './src/label-fields.js';
 
@@ -50,6 +51,8 @@ const state = {
   shareLabelTargets: new Set(),
   contextPhoto: null,
   ocrLanguage: 'eng+hye',
+  tonalDraft: null,
+  tonalDirty: false,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -135,6 +138,9 @@ async function restorePersistentState() {
       state.groups = persisted.groups;
       state.activeGroupId = persisted.meta?.activeGroupId || persisted.groups[0]?.id || null;
       state.activePhotoId = persisted.meta?.activePhotoId || persisted.groups[0]?.photos[0]?.id || null;
+      const restoredGroup = state.groups.find((group) => group.id === state.activeGroupId);
+      const restoredPhoto = restoredGroup?.photos.find((photo) => photo.id === state.activePhotoId);
+      state.inspectorPreview = restoredPhoto?.role === 'subject' && restoredGroup.corrected && restoredGroup.correctedSrc ? 'corrected' : 'original';
       state.editingWorkId = persisted.meta?.editingWorkId || null;
       state.filter = persisted.meta?.filter || 'all';
       state.density = persisted.meta?.density || 3;
@@ -164,6 +170,15 @@ function unlockBackground() {
     document.documentElement.classList.remove('modal-open');
     document.body.classList.remove('modal-open');
   }
+}
+
+function blobToDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
 }
 
 function loadImage(src) {
@@ -585,6 +600,49 @@ function ocrRawEditor(group) {
   return `<div class="ocr-raw"><label for="ocrRawText">展签原文</label><textarea id="ocrRawText" rows="5" placeholder="识别原文会显示在这里">${escapeHTML(group.labelText || '')}</textarea><p class="ocr-source">✓ 本地 OCR${Number.isFinite(group.ocrConfidence) ? ` · 置信度 ${Math.round(group.ocrConfidence)}%` : ''} · 原文可修改</p><div class="ocr-actions"><button class="text-button" id="ocrButton">重新识别</button><button class="text-button" id="adjustLabelRegion">调整展签区域</button></div></div>`;
 }
 
+const DEFAULT_TONAL = { brightness: 100, exposure: 0, contrast: 100 };
+
+function tonalDraftFor(group) {
+  if (!state.tonalDraft) state.tonalDraft = { ...(group.tonalAdjustments || DEFAULT_TONAL) };
+  return state.tonalDraft;
+}
+
+function tonalFilter(group) {
+  const values = tonalDraftFor(group);
+  return `brightness(${values.brightness / 100}) brightness(${2 ** values.exposure}) contrast(${values.contrast / 100})`;
+}
+
+function tonalControls(group) {
+  const values = tonalDraftFor(group);
+  return `<section class="tonal-controls"><div class="tonal-heading"><strong>图像微调</strong><small>从原始校正图重新计算</small></div>
+    ${[['brightness', '亮度', 50, 150, 1, `${values.brightness}%`], ['exposure', '曝光', -1, 1, .05, `${Number(values.exposure).toFixed(2)} EV`], ['contrast', '对比度', 50, 160, 1, `${values.contrast}%`]].map(([field, label, min, max, step, display]) => `<label class="tonal-row"><span>${label}</span><input type="range" data-tonal-field="${field}" min="${min}" max="${max}" step="${step}" value="${values[field]}"><output data-tonal-value="${field}">${display}</output></label>`).join('')}
+    <button class="button button-small button-primary" id="applyTonalButton" ${state.tonalDirty ? '' : 'disabled'}>应用调整</button></section>`;
+}
+
+async function applyTonalChanges() {
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  if (!group?.corrected || !state.tonalDirty) return;
+  const button = $('#applyTonalButton');
+  button.disabled = true;
+  button.textContent = '正在生成调整图…';
+  try {
+    const baseSource = group.tonalBaseSrc || group.correctedSrc;
+    const response = await fetch(baseSource);
+    const result = await generateThumbnail(await response.blob(), 1800, { tonal: tonalDraftFor(group) });
+    group.correctedSrc = await blobToDataURL(result.thumbnail);
+    group.correctedAssetId = null;
+    group.tonalAdjustments = { ...tonalDraftFor(group) };
+    state.tonalDirty = false;
+    renderOrganizer();
+    schedulePersistence();
+    showToast('亮度、曝光与对比度调整已应用，原始校正图仍保留');
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = '应用调整';
+    showToast(`调整失败：${error.message}`);
+  }
+}
+
 function renderInspector() {
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   const photo = group?.photos.find((item) => item.id === state.activePhotoId) || group?.photos[0];
@@ -611,7 +669,8 @@ function renderInspector() {
   inspector.innerHTML = `
     <div class="inspector-heading"><strong>照片检查器</strong><span>${group.id} / ${photo.id.split('-').at(-1)}</span></div>
     ${canCompare ? `<div class="preview-switch" role="group" aria-label="校正前后对照"><button data-preview-mode="original" class="${showCorrected ? '' : 'is-active'}">现场原片</button><button data-preview-mode="corrected" class="${showCorrected ? 'is-active' : ''}">校正后</button></div>` : ''}
-    <div class="inspector-preview"><img src="${previewSrc}" alt="${showCorrected ? '校正后作品' : `${photoRoleText(photo)}预览`}"></div>
+    <div class="inspector-preview"><img src="${previewSrc}" alt="${showCorrected ? '校正后作品' : `${photoRoleText(photo)}预览`}" style="filter:${showCorrected && state.tonalDirty ? tonalFilter(group) : 'none'}"></div>
+    ${showCorrected ? tonalControls(group) : ''}
     <div class="inspector-section">
       <span class="field-label">主要用途</span>
       <div class="role-switch">${['subject', 'context', 'label', 'extra'].map((role) => `<button data-role="${role}" class="${photo.role === role ? 'is-active' : ''}">${ROLE_LABELS[role].replace('作品', '').replace('现场', '')}</button>`).join('')}</div>
@@ -672,6 +731,8 @@ function selectGroup(groupId, photoId = null) {
   state.activePhotoId = photoId || group.photos[0]?.id || null;
   const selectedPhoto = group.photos.find((photo) => photo.id === state.activePhotoId);
   state.inspectorPreview = selectedPhoto?.role === 'subject' && group.corrected && group.correctedSrc ? 'corrected' : 'original';
+  state.tonalDraft = null;
+  state.tonalDirty = false;
   state.saveReview = false;
   renderOrganizer();
 }
@@ -905,8 +966,12 @@ function saveWorks() {
       ocrEngine: group.ocrEngine || existing?.ocrEngine,
       ocrEdited: group.ocrEdited || existing?.ocrEdited || false,
       fieldSources: group.fieldSources || existing?.fieldSources || {},
+      tonalBaseSrc: group.tonalBaseSrc || existing?.tonalBaseSrc || null,
+      tonalBaseAssetId: group.tonalBaseAssetId || existing?.tonalBaseAssetId || null,
+      tonalAdjustments: group.tonalAdjustments || existing?.tonalAdjustments || { ...DEFAULT_TONAL },
     };
     if (!existing || image !== existing.image) delete nextWork.imageAssetId;
+    if (!existing || nextWork.tonalBaseSrc !== existing.tonalBaseSrc) delete nextWork.tonalBaseAssetId;
     if (existing) {
       nextWork.id = existing.id;
       state.works[state.works.indexOf(existing)] = nextWork;
@@ -1110,6 +1175,9 @@ async function startReedit(workId, photoId = null) {
     corrected: !!work.corrected,
     correctedSrc: work.corrected ? work.image : null,
     correctedAssetId: work.corrected ? work.imageAssetId || null : null,
+    tonalBaseSrc: work.tonalBaseSrc || (work.corrected ? work.image : null),
+    tonalBaseAssetId: work.tonalBaseAssetId || null,
+    tonalAdjustments: work.tonalAdjustments || { ...DEFAULT_TONAL },
   }];
   state.activeGroupId = work.id;
   state.activePhotoId = subject?.id || evidence[0].id;
@@ -1118,6 +1186,8 @@ async function startReedit(workId, photoId = null) {
   state.lastSelectedPhoto = null;
   state.saveReview = false;
   state.inspectorPreview = work.corrected ? 'corrected' : 'original';
+  state.tonalDraft = null;
+  state.tonalDirty = false;
   await switchView('organizer');
   openCorrection();
 }
@@ -1295,6 +1365,7 @@ function openCorrection() {
     return;
   }
   state.activePhotoId = photo.id;
+  if (group.corrected && group.correctedSrc) state.inspectorPreview = 'corrected';
   state.correction = {
     mode: 'artwork',
     groupId: group.id,
@@ -1494,6 +1565,11 @@ async function applyCorrection() {
     photo.includeFrame = state.correction.includeFrame;
     group.corrected = true;
     group.correctedSrc = correctedSrc;
+    group.tonalBaseSrc = correctedSrc;
+    group.tonalBaseAssetId = null;
+    group.tonalAdjustments = { ...DEFAULT_TONAL };
+    state.tonalDraft = { ...DEFAULT_TONAL };
+    state.tonalDirty = false;
     state.inspectorPreview = 'corrected';
     state.saveReview = false;
     correctionDialog.close();
@@ -1683,6 +1759,7 @@ groupsList.addEventListener('change', (event) => {
 });
 
 inspector.addEventListener('click', async (event) => {
+  if (event.target.closest('#applyTonalButton')) await applyTonalChanges();
   const roleButton = event.target.closest('[data-role]');
   if (roleButton) {
     const group = state.groups.find((item) => item.id === state.activeGroupId);
@@ -1736,6 +1813,20 @@ inspector.addEventListener('change', (event) => {
   schedulePersistence();
 });
 inspector.addEventListener('input', (event) => {
+  const tonalField = event.target.dataset.tonalField;
+  if (tonalField) {
+    const group = state.groups.find((item) => item.id === state.activeGroupId);
+    if (!group) return;
+    tonalDraftFor(group)[tonalField] = Number(event.target.value);
+    state.tonalDirty = true;
+    const output = document.querySelector(`[data-tonal-value="${tonalField}"]`);
+    if (output) output.textContent = tonalField === 'exposure' ? `${Number(event.target.value).toFixed(2)} EV` : `${event.target.value}%`;
+    const preview = document.querySelector('.inspector-preview img');
+    if (preview) preview.style.filter = tonalFilter(group);
+    const applyButton = $('#applyTonalButton');
+    if (applyButton) applyButton.disabled = false;
+    return;
+  }
   if (event.target.id === 'ocrRawText') {
     const group = state.groups.find((item) => item.id === state.activeGroupId);
     if (group) {

@@ -313,6 +313,14 @@ h1, h2, h3, p { margin-top: 0; }
 .label-presence strong { display: block; font-size: 9px; font-weight: 500; }
 .label-presence small { display: block; margin-top: 4px; color: var(--ink-faint); font-size: 8px; line-height: 1.5; }
 .photo-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; }
+.tonal-controls { margin: 0 13px 13px; padding: 12px; border: 1px solid var(--line); background: #efede6; }
+.tonal-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 11px; }
+.tonal-heading strong { font-size: 10px; font-weight: 500; }
+.tonal-heading small { color: var(--ink-faint); font-size: 7px; }
+.tonal-row { display: grid; grid-template-columns: 42px 1fr 52px; align-items: center; gap: 8px; margin: 9px 0; font-size: 8px; }
+.tonal-row output { color: var(--ink-faint); font-family: var(--mono); font-size: 7px; text-align: right; }
+.tonal-row input { width: 100%; accent-color: var(--accent); cursor: pointer; }
+.tonal-controls .button { width: 100%; margin-top: 6px; }
 .photo-action-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .photo-action-links .text-button { font-size: 8px; }
 .shared-flag { padding: 3px 6px; color: var(--accent-dark); background: #efe0d7; font-size: 8px; white-space: nowrap; }

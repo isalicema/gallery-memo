@@ -40,12 +40,13 @@ npm run dev
 - 打开校正时自动估计作品边界，识别不可靠时明确回退，人工负责微调；
 - 含框与不含框使用两套独立角点，可勾选保留原画框；
 - 可拖动的四点透视校正，Canvas 实际生成处理图，并提供校正前后对照；
+- 校正后可通过亮度、曝光、对比度滑块实时预览；应用时由 Worker 生成真实调整图，始终从原始校正图重新计算；
 - 拖动角点时显示 3× 原图局部放大镜，带十字准星，适配桌面与手机视口；
 - 应用后保存角点与画框选项，再次打开及刷新后均恢复上次状态；点击已校正主体时右侧默认显示“校正后”；
 - 校正作品入库，原片与处理图分开保存；入库按钮位于正常页面底部，并需二次确认；
 - IndexedDB 保存作品、分组、展签和界面元数据；
 - OPFS 保存图片 Blob，OPFS 不可用时退化到 IndexedDB；
-- 刷新后恢复作品、OCR 修改、处理图、现场证据和真实导入照片；
+- 刷新后恢复作品、OCR 修改、处理图、原始校正图、亮度／曝光／对比度参数、现场证据和真实导入照片；
 - 保存状态与失败提示；
 - 元数据 JSON 导出。
 
@@ -72,9 +73,9 @@ src/asset-store.js         OPFS 图片资产及 IndexedDB 兜底
 src/boundary-detection.js  浏览器内自动边界估计与双模式角点
 src/photo-import.js        EXIF、HEIC 转换与真实照片元数据
 src/image-pipeline.js      Worker 调度与主线程缩略图兜底
-src/image-worker.js        OffscreenCanvas 缩略图生成
+src/image-worker.js        OffscreenCanvas 缩略图与色调调整图生成
 src/local-ocr.js           本地 Tesseract OCR、语言包与识别结果
-src/pixel-processing.js    展签区域灰度与自动对比度预处理
+src/pixel-processing.js    展签预处理与亮度、曝光、对比度像素处理
 src/label-fields.js        OCR 原文到作者、作品名、年代和材料的字段映射
 src/persistence.js         图片资产序列化、恢复与写入队列
 _probe/flow.mjs            浏览器端到端验证
@@ -117,9 +118,10 @@ probe 使用 headless Chrome、CDP 禁缓存，覆盖：
 25. 照片右键菜单与手机长按快捷操作；
 26. 展签区域框选、预处理、本地真实 OCR、字段自动映射、人工修改保护、入库恢复及无文字空结果；
 27. 手写作者入库、Unknown 占位符清理与刷新恢复；
-28. 浏览器脚本与资源错误。
+28. 亮度、曝光、对比度实时预览、真实调整图、原始校正图保留及入库前后的刷新恢复；
+29. 浏览器脚本与资源错误。
 
-2026-12-02 展签区域与 OCR 验证：28 项检查通过，`errors: []`。关键截图输出到本地 `shots/`，不提交仓库。
+2026-12-03 图像微调与完整回归：29 项检查通过，`errors: []`。关键截图输出到本地 `shots/`，不提交仓库。
 
 ## 下一步
 

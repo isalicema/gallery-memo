@@ -1,6 +1,6 @@
-import { applyOcrPreprocess } from './pixel-processing.js';
+import { applyOcrPreprocess, applyTonalAdjustments } from './pixel-processing.js';
 
-function mainThreadThumbnail(blob, maxDimension, preprocess) {
+function mainThreadThumbnail(blob, maxDimension, preprocess, tonal) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
     const image = new Image();
@@ -16,6 +16,7 @@ function mainThreadThumbnail(blob, maxDimension, preprocess) {
       context.imageSmoothingQuality = 'high';
       context.drawImage(image, 0, 0, width, height);
       if (preprocess) applyOcrPreprocess(context, width, height);
+      if (tonal) applyTonalAdjustments(context, width, height, tonal);
       canvas.toBlob((thumbnail) => {
         URL.revokeObjectURL(url);
         if (thumbnail) resolve({ thumbnail, width, height, source: 'main' });
@@ -30,7 +31,7 @@ function mainThreadThumbnail(blob, maxDimension, preprocess) {
   });
 }
 
-function workerThumbnail(blob, maxDimension, preprocess) {
+function workerThumbnail(blob, maxDimension, preprocess, tonal) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./image-worker.js', import.meta.url), { type: 'module' });
     const id = crypto.randomUUID();
@@ -49,18 +50,18 @@ function workerThumbnail(blob, maxDimension, preprocess) {
       worker.terminate();
       reject(new Error(error.message || 'Worker 图片处理失败'));
     };
-    worker.postMessage({ id, blob, maxDimension, preprocess });
+    worker.postMessage({ id, blob, maxDimension, preprocess, tonal });
   });
 }
 
 export async function generateThumbnail(blob, maxDimension = 640, options = {}) {
-  const { preprocess = false } = options;
+  const { preprocess = false, tonal = null } = options;
   if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
     try {
-      return await workerThumbnail(blob, maxDimension, preprocess);
+      return await workerThumbnail(blob, maxDimension, preprocess, tonal);
     } catch (error) {
-      return mainThreadThumbnail(blob, maxDimension, preprocess);
+      return mainThreadThumbnail(blob, maxDimension, preprocess, tonal);
     }
   }
-  return mainThreadThumbnail(blob, maxDimension, preprocess);
+  return mainThreadThumbnail(blob, maxDimension, preprocess, tonal);
 }

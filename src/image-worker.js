@@ -1,7 +1,7 @@
-import { applyOcrPreprocess } from './pixel-processing.js';
+import { applyOcrPreprocess, applyTonalAdjustments } from './pixel-processing.js';
 
 self.onmessage = async (event) => {
-  const { id, blob, maxDimension = 640, preprocess = false } = event.data;
+  const { id, blob, maxDimension = 640, preprocess = false, tonal = null } = event.data;
   try {
     const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
     const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
@@ -13,6 +13,7 @@ self.onmessage = async (event) => {
     context.imageSmoothingQuality = 'high';
     context.drawImage(bitmap, 0, 0, width, height);
     if (preprocess) applyOcrPreprocess(context, width, height);
+    if (tonal) applyTonalAdjustments(context, width, height, tonal);
     const thumbnail = await canvas.convertToBlob({ type: 'image/webp', quality: .84 });
     bitmap.close();
     self.postMessage({ id, thumbnail, width, height, source: 'worker' });

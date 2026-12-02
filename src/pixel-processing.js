@@ -33,3 +33,17 @@ export function applyOcrPreprocess(context, width, height) {
   }
   context.putImageData(image, 0, 0);
 }
+
+export function applyTonalAdjustments(context, width, height, adjustments) {
+  const brightness = (adjustments.brightness ?? 100) / 100;
+  const exposure = 2 ** (adjustments.exposure ?? 0);
+  const contrast = (adjustments.contrast ?? 100) / 100;
+  const image = context.getImageData(0, 0, width, height);
+  const { data } = image;
+  for (let index = 0; index < data.length; index += 4) {
+    data[index] = Math.max(0, Math.min(255, (data[index] * brightness * exposure - 128) * contrast + 128));
+    data[index + 1] = Math.max(0, Math.min(255, (data[index + 1] * brightness * exposure - 128) * contrast + 128));
+    data[index + 2] = Math.max(0, Math.min(255, (data[index + 2] * brightness * exposure - 128) * contrast + 128));
+  }
+  context.putImageData(image, 0, 0);
+}

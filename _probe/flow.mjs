@@ -294,6 +294,7 @@ await page.screenshot({ path: join(SHOTS, 'desktop-12-correction-restored.png') 
 await page.locator('#closeCorrection').click();
 await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
 await page.reload({ waitUntil: 'networkidle' });
+await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
 await page.locator('.library-header [data-action="organizer"]').click();
 await page.locator('.work-group').first().waitFor({ state: 'visible' });
 await page.locator('#correctButton').click();
@@ -302,6 +303,66 @@ assert.equal(await page.locator('#includeFrame').isChecked(), true);
 assert.equal(await page.locator('[data-corner="0"]').getAttribute('style'), savedHandleStyle);
 await page.locator('#closeCorrection').click();
 pass('自动边界、保留画框、四点微调、前后对照与刷新后的上次角点恢复可用');
+
+const beforeTonalSrc = await page.locator('.inspector-preview img').getAttribute('src');
+for (const [field, value] of [['brightness', 110], ['exposure', .1], ['contrast', 110]]) {
+  await page.locator(`[data-tonal-field="${field}"]`).evaluate((input, next) => {
+    input.value = String(next);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+}
+assert.notEqual(await page.locator('.inspector-preview img').evaluate((image) => image.style.filter), 'none');
+await page.locator('#applyTonalButton').click();
+await page.waitForFunction(async () => {
+  const { state } = await import('./gallery-memo.js');
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  return state.tonalDirty === false && group.correctedSrc?.startsWith('data:image/webp');
+});
+await page.waitForFunction(() => document.querySelector('.inspector-preview img')?.getAttribute('src').startsWith('data:image/webp'));
+const afterTonalSrc = await page.locator('.inspector-preview img').getAttribute('src');
+assert.notEqual(afterTonalSrc, beforeTonalSrc);
+const tonalState = await page.evaluate(async (originalSource) => {
+  const { state } = await import('./gallery-memo.js');
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  const asDataURL = async (source) => {
+    const blob = await (await fetch(source)).blob();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  };
+  return {
+    originalPreserved: await asDataURL(group.tonalBaseSrc) === await asDataURL(originalSource),
+    adjustments: group.tonalAdjustments,
+    dirty: state.tonalDirty,
+  };
+}, beforeTonalSrc);
+assert.equal(tonalState.originalPreserved, true);
+assert.deepEqual(tonalState.adjustments, { brightness: 110, exposure: .1, contrast: 110 });
+assert.equal(tonalState.dirty, false);
+await page.screenshot({ path: join(SHOTS, 'desktop-25-tonal-controls.png'), fullPage: true });
+await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await page.reload({ waitUntil: 'networkidle' });
+await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await page.locator('.library-header [data-action="organizer"]').click();
+await page.locator('.work-group').first().waitFor({ state: 'visible' });
+const restoredTonal = await page.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  return {
+    adjustments: group.tonalAdjustments,
+    hasBase: !!group.tonalBaseSrc,
+    hasAdjustedImage: !!group.correctedSrc && group.correctedSrc !== group.tonalBaseSrc,
+    previewIsAdjusted: document.querySelector('.inspector-preview img')?.src === group.correctedSrc,
+  };
+});
+assert.deepEqual(restoredTonal.adjustments, { brightness: 110, exposure: .1, contrast: 110 });
+assert.equal(restoredTonal.hasBase, true);
+assert.equal(restoredTonal.hasAdjustedImage, true);
+assert.equal(restoredTonal.previewIsAdjusted, true);
+pass('亮度、曝光、对比度滑块生成真实调整图，刷新后保留参数、原底与处理图');
 assert.equal(await page.locator('.organizer-bottom-bar').evaluate((element) => getComputedStyle(element).position), 'static');
 await page.locator('#saveWorksButton').click();
 await page.locator('#saveReview').waitFor({ state: 'visible' });
@@ -310,7 +371,22 @@ assert.equal(await page.locator('#libraryView').isVisible(), false);
 await page.locator('#confirmSaveWorksButton').click();
 await page.locator('#libraryView').waitFor({ state: 'visible' });
 assert.equal(await page.locator('.artwork-card').count(), 10);
-assert.ok(/^(data:image\/jpeg|blob:)/.test(await page.locator('[data-work-id="W-007"] img').getAttribute('src')));
+assert.ok(/^(data:image\/|blob:)/.test(await page.locator('[data-work-id="W-007"] img').getAttribute('src')));
+await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await page.reload({ waitUntil: 'networkidle' });
+await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器' && document.querySelectorAll('.artwork-card').length === 10);
+const persistedWorkTonal = await page.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  const work = state.works.find((item) => item.id === 'W-007');
+  return {
+    adjustments: work.tonalAdjustments,
+    hasBase: !!work.tonalBaseSrc,
+    hasAdjustedImage: !!work.image && work.image !== work.tonalBaseSrc,
+  };
+});
+assert.deepEqual(persistedWorkTonal.adjustments, { brightness: 110, exposure: .1, contrast: 110 });
+assert.equal(persistedWorkTonal.hasBase, true);
+assert.equal(persistedWorkTonal.hasAdjustedImage, true);
 await page.locator('[data-work-id="W-007"]').click();
 await page.locator('[data-detail-tab="evidence"]').click();
 assert.equal(await page.locator('.evidence-item').count(), 3);
