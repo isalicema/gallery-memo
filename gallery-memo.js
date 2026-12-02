@@ -602,9 +602,85 @@ function ocrRawEditor(group) {
 
 const DEFAULT_TONAL = { brightness: 100, exposure: 0, contrast: 100 };
 
+function normalizedTonal(values) {
+  return {
+    brightness: Number(values?.brightness ?? DEFAULT_TONAL.brightness),
+    exposure: Number(values?.exposure ?? DEFAULT_TONAL.exposure),
+    contrast: Number(values?.contrast ?? DEFAULT_TONAL.contrast),
+  };
+}
+
+function sameTonal(left, right) {
+  return normalizedTonal(left).brightness === normalizedTonal(right).brightness
+    && normalizedTonal(left).exposure === normalizedTonal(right).exposure
+    && normalizedTonal(left).contrast === normalizedTonal(right).contrast;
+}
+
+function tonalHistoryFor(group) {
+  if (!Array.isArray(group.tonalHistory) || !group.tonalHistory.length) {
+    group.tonalHistory = [normalizedTonal(group.tonalAdjustments)];
+    group.tonalHistoryIndex = 0;
+  }
+  group.tonalHistoryIndex = Math.max(0, Math.min(group.tonalHistoryIndex || 0, group.tonalHistory.length - 1));
+  return group.tonalHistory;
+}
+
 function tonalDraftFor(group) {
-  if (!state.tonalDraft) state.tonalDraft = { ...(group.tonalAdjustments || DEFAULT_TONAL) };
+  const history = tonalHistoryFor(group);
+  if (!state.tonalDraft) {
+    const applied = normalizedTonal(group.tonalAdjustments);
+    const appliedIndex = history.findLastIndex((values) => sameTonal(values, applied));
+    if (appliedIndex >= 0) group.tonalHistoryIndex = appliedIndex;
+    else {
+      history.push(applied);
+      group.tonalHistoryIndex = history.length - 1;
+    }
+    state.tonalDraft = { ...applied };
+  }
   return state.tonalDraft;
+}
+
+function recordTonalHistory(group) {
+  const history = tonalHistoryFor(group);
+  const values = { ...tonalDraftFor(group) };
+  const index = group.tonalHistoryIndex;
+  if (sameTonal(history[index], values)) return;
+  history.splice(index + 1);
+  history.push(values);
+  group.tonalHistoryIndex = history.length - 1;
+}
+
+function updateTonalButtons(group) {
+  const history = tonalHistoryFor(group);
+  if ($('#undoTonalButton')) $('#undoTonalButton').disabled = group.tonalHistoryIndex <= 0;
+  if ($('#redoTonalButton')) $('#redoTonalButton').disabled = group.tonalHistoryIndex >= history.length - 1;
+  if ($('#resetTonalButton')) $('#resetTonalButton').disabled = sameTonal(tonalDraftFor(group), DEFAULT_TONAL);
+  if ($('#applyTonalButton')) $('#applyTonalButton').disabled = !state.tonalDirty;
+}
+
+function moveTonalHistory(step) {
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  if (!group) return;
+  tonalDraftFor(group);
+  const history = tonalHistoryFor(group);
+  const nextIndex = Math.max(0, Math.min(group.tonalHistoryIndex + step, history.length - 1));
+  if (nextIndex === group.tonalHistoryIndex) return;
+  group.tonalHistoryIndex = nextIndex;
+  state.tonalDraft = { ...history[nextIndex] };
+  state.tonalDirty = !sameTonal(state.tonalDraft, group.tonalAdjustments);
+  renderInspector();
+  schedulePersistence();
+}
+
+function resetTonal() {
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  if (!group) return;
+  tonalDraftFor(group);
+  state.tonalDraft = { ...DEFAULT_TONAL };
+  recordTonalHistory(group);
+  state.tonalDirty = !sameTonal(state.tonalDraft, group.tonalAdjustments);
+  renderInspector();
+  schedulePersistence();
 }
 
 function tonalFilter(group) {
@@ -614,14 +690,17 @@ function tonalFilter(group) {
 
 function tonalControls(group) {
   const values = tonalDraftFor(group);
+  const history = tonalHistoryFor(group);
   return `<section class="tonal-controls"><div class="tonal-heading"><strong>图像微调</strong><small>从原始校正图重新计算</small></div>
     ${[['brightness', '亮度', 50, 150, 1, `${values.brightness}%`], ['exposure', '曝光', -1, 1, .05, `${Number(values.exposure).toFixed(2)} EV`], ['contrast', '对比度', 50, 160, 1, `${values.contrast}%`]].map(([field, label, min, max, step, display]) => `<label class="tonal-row"><span>${label}</span><input type="range" data-tonal-field="${field}" min="${min}" max="${max}" step="${step}" value="${values[field]}"><output data-tonal-value="${field}">${display}</output></label>`).join('')}
+    <div class="tonal-history-actions" role="group" aria-label="图像微调历史"><button id="undoTonalButton" ${group.tonalHistoryIndex <= 0 ? 'disabled' : ''}>← 撤销</button><button id="resetTonalButton" ${sameTonal(values, DEFAULT_TONAL) ? 'disabled' : ''}>还原</button><button id="redoTonalButton" ${group.tonalHistoryIndex >= history.length - 1 ? 'disabled' : ''}>重做 →</button></div>
     <button class="button button-small button-primary" id="applyTonalButton" ${state.tonalDirty ? '' : 'disabled'}>应用调整</button></section>`;
 }
 
 async function applyTonalChanges() {
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   if (!group?.corrected || !state.tonalDirty) return;
+  recordTonalHistory(group);
   const button = $('#applyTonalButton');
   button.disabled = true;
   button.textContent = '正在生成调整图…';
@@ -654,7 +733,9 @@ function renderInspector() {
   const groupHasLabel = group.photos.some(photoHasLabel);
   const canCompare = photo.role === 'subject' && group.corrected && group.correctedSrc;
   const showCorrected = canCompare && state.inspectorPreview === 'corrected';
-  const previewSrc = showCorrected ? group.correctedSrc : photo.src;
+  const previewSrc = showCorrected
+    ? (state.tonalDirty ? group.tonalBaseSrc || group.correctedSrc : group.correctedSrc)
+    : photo.src;
   let ocrContent;
   if (group.ocrDone || !groupHasLabel) {
     ocrContent = `${group.ocrDone ? `${ocrLanguageSelector(group)}${ocrRawEditor(group)}` : ''}<div class="ocr-fields">
@@ -1178,6 +1259,8 @@ async function startReedit(workId, photoId = null) {
     tonalBaseSrc: work.tonalBaseSrc || (work.corrected ? work.image : null),
     tonalBaseAssetId: work.tonalBaseAssetId || null,
     tonalAdjustments: work.tonalAdjustments || { ...DEFAULT_TONAL },
+    tonalHistory: [normalizedTonal(work.tonalAdjustments)],
+    tonalHistoryIndex: 0,
   }];
   state.activeGroupId = work.id;
   state.activePhotoId = subject?.id || evidence[0].id;
@@ -1568,6 +1651,8 @@ async function applyCorrection() {
     group.tonalBaseSrc = correctedSrc;
     group.tonalBaseAssetId = null;
     group.tonalAdjustments = { ...DEFAULT_TONAL };
+    group.tonalHistory = [{ ...DEFAULT_TONAL }];
+    group.tonalHistoryIndex = 0;
     state.tonalDraft = { ...DEFAULT_TONAL };
     state.tonalDirty = false;
     state.inspectorPreview = 'corrected';
@@ -1759,6 +1844,9 @@ groupsList.addEventListener('change', (event) => {
 });
 
 inspector.addEventListener('click', async (event) => {
+  if (event.target.closest('#undoTonalButton')) moveTonalHistory(-1);
+  if (event.target.closest('#redoTonalButton')) moveTonalHistory(1);
+  if (event.target.closest('#resetTonalButton')) resetTonal();
   if (event.target.closest('#applyTonalButton')) await applyTonalChanges();
   const roleButton = event.target.closest('[data-role]');
   if (roleButton) {
@@ -1798,6 +1886,15 @@ inspector.addEventListener('click', async (event) => {
   if (event.target.closest('#ocrButton')) requestOcr();
 });
 inspector.addEventListener('change', (event) => {
+  if (event.target.dataset.tonalField) {
+    const group = state.groups.find((item) => item.id === state.activeGroupId);
+    if (group) {
+      recordTonalHistory(group);
+      updateTonalButtons(group);
+      schedulePersistence();
+    }
+    return;
+  }
   if (event.target.id === 'ocrLanguage') {
     state.ocrLanguage = event.target.value;
     return;
@@ -1818,13 +1915,15 @@ inspector.addEventListener('input', (event) => {
     const group = state.groups.find((item) => item.id === state.activeGroupId);
     if (!group) return;
     tonalDraftFor(group)[tonalField] = Number(event.target.value);
-    state.tonalDirty = true;
+    state.tonalDirty = !sameTonal(state.tonalDraft, group.tonalAdjustments);
     const output = document.querySelector(`[data-tonal-value="${tonalField}"]`);
     if (output) output.textContent = tonalField === 'exposure' ? `${Number(event.target.value).toFixed(2)} EV` : `${event.target.value}%`;
     const preview = document.querySelector('.inspector-preview img');
-    if (preview) preview.style.filter = tonalFilter(group);
-    const applyButton = $('#applyTonalButton');
-    if (applyButton) applyButton.disabled = false;
+    if (preview) {
+      preview.src = state.tonalDirty ? group.tonalBaseSrc || group.correctedSrc : group.correctedSrc;
+      preview.style.filter = state.tonalDirty ? tonalFilter(group) : 'none';
+    }
+    updateTonalButtons(group);
     return;
   }
   if (event.target.id === 'ocrRawText') {

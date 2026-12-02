@@ -343,6 +343,56 @@ assert.equal(tonalState.originalPreserved, true);
 assert.deepEqual(tonalState.adjustments, { brightness: 110, exposure: .1, contrast: 110 });
 assert.equal(tonalState.dirty, false);
 await page.screenshot({ path: join(SHOTS, 'desktop-25-tonal-controls.png'), fullPage: true });
+const readTonalHistory = () => page.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  const preview = document.querySelector('.inspector-preview img');
+  return {
+    draft: state.tonalDraft,
+    applied: group.tonalAdjustments,
+    dirty: state.tonalDirty,
+    history: group.tonalHistory,
+    index: group.tonalHistoryIndex,
+    previewIsBase: preview?.src === group.tonalBaseSrc,
+    previewIsAdjusted: preview?.src === group.correctedSrc,
+  };
+});
+await page.locator('[data-tonal-field="brightness"]').evaluate((input) => {
+  input.value = '120';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+});
+assert.equal((await readTonalHistory()).draft.brightness, 120);
+assert.equal(await page.locator('#undoTonalButton').isDisabled(), false);
+await page.locator('#undoTonalButton').click();
+let tonalHistoryState = await readTonalHistory();
+assert.equal(tonalHistoryState.draft.brightness, 110);
+assert.equal(tonalHistoryState.dirty, false);
+assert.equal(tonalHistoryState.previewIsAdjusted, true);
+assert.equal(await page.locator('#redoTonalButton').isDisabled(), false);
+await page.locator('#redoTonalButton').click();
+tonalHistoryState = await readTonalHistory();
+assert.equal(tonalHistoryState.draft.brightness, 120);
+assert.equal(tonalHistoryState.dirty, true);
+assert.equal(tonalHistoryState.previewIsBase, true);
+await page.locator('#undoTonalButton').click();
+await page.locator('#resetTonalButton').click();
+tonalHistoryState = await readTonalHistory();
+assert.deepEqual(tonalHistoryState.draft, { brightness: 100, exposure: 0, contrast: 100 });
+assert.equal(tonalHistoryState.dirty, true);
+assert.equal(tonalHistoryState.previewIsBase, true);
+await page.locator('#undoTonalButton').click();
+assert.equal((await readTonalHistory()).draft.brightness, 110);
+await page.locator('#redoTonalButton').click();
+assert.deepEqual((await readTonalHistory()).draft, { brightness: 100, exposure: 0, contrast: 100 });
+await page.locator('#undoTonalButton').click();
+tonalHistoryState = await readTonalHistory();
+assert.equal(tonalHistoryState.draft.brightness, 110);
+assert.equal(tonalHistoryState.dirty, false);
+assert.equal(tonalHistoryState.history.length, 3);
+assert.equal(await page.locator('#redoTonalButton').isDisabled(), false);
+await page.screenshot({ path: join(SHOTS, 'desktop-26-tonal-history.png'), fullPage: true });
+pass('图像微调支持撤销、还原、重做与分支历史');
 await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
 await page.reload({ waitUntil: 'networkidle' });
 await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
@@ -356,13 +406,22 @@ const restoredTonal = await page.evaluate(async () => {
     hasBase: !!group.tonalBaseSrc,
     hasAdjustedImage: !!group.correctedSrc && group.correctedSrc !== group.tonalBaseSrc,
     previewIsAdjusted: document.querySelector('.inspector-preview img')?.src === group.correctedSrc,
+    historyLength: group.tonalHistory?.length,
+    historyIndex: group.tonalHistoryIndex,
   };
 });
 assert.deepEqual(restoredTonal.adjustments, { brightness: 110, exposure: .1, contrast: 110 });
 assert.equal(restoredTonal.hasBase, true);
 assert.equal(restoredTonal.hasAdjustedImage, true);
 assert.equal(restoredTonal.previewIsAdjusted, true);
-pass('亮度、曝光、对比度滑块生成真实调整图，刷新后保留参数、原底与处理图');
+assert.equal(restoredTonal.historyLength, 3);
+assert.equal(restoredTonal.historyIndex, 1);
+assert.equal(await page.locator('#redoTonalButton').isDisabled(), false);
+await page.locator('#redoTonalButton').click();
+assert.deepEqual((await readTonalHistory()).draft, { brightness: 100, exposure: 0, contrast: 100 });
+await page.locator('#undoTonalButton').click();
+assert.equal((await readTonalHistory()).draft.brightness, 110);
+pass('亮度、曝光、对比度滑块生成真实调整图，刷新后保留参数、原底、处理图与操作历史');
 assert.equal(await page.locator('.organizer-bottom-bar').evaluate((element) => getComputedStyle(element).position), 'static');
 await page.locator('#saveWorksButton').click();
 await page.locator('#saveReview').waitFor({ state: 'visible' });

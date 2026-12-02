@@ -321,6 +321,11 @@ h1, h2, h3, p { margin-top: 0; }
 .tonal-row output { color: var(--ink-faint); font-family: var(--mono); font-size: 7px; text-align: right; }
 .tonal-row input { width: 100%; accent-color: var(--accent); cursor: pointer; }
 .tonal-controls .button { width: 100%; margin-top: 6px; }
+.tonal-history-actions { display: grid; grid-template-columns: repeat(3, 1fr); margin: 12px 0 8px; border: 1px solid var(--line); }
+.tonal-history-actions button { padding: 7px 3px; border: 0; border-right: 1px solid var(--line); background: transparent; color: var(--ink-soft); font-size: 8px; cursor: pointer; }
+.tonal-history-actions button:last-child { border-right: 0; }
+.tonal-history-actions button:hover:not(:disabled) { background: #e4e0d6; color: var(--ink); }
+.tonal-history-actions button:disabled { opacity: .35; cursor: not-allowed; }
 .photo-action-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .photo-action-links .text-button { font-size: 8px; }
 .shared-flag { padding: 3px 6px; color: var(--accent-dark); background: #efe0d7; font-size: 8px; white-space: nowrap; }
