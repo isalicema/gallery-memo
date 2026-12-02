@@ -76,6 +76,8 @@ assert.equal(exportedManifest.version, 1);
 assert.equal(exportedManifest.workCount, 6);
 assert.ok(exportedManifest.assetCount >= 6);
 for (const asset of exportedManifest.assets) {
+  assert.equal(asset.mimeType, 'image/jpeg');
+  assert.ok(asset.path.endsWith('.jpg'));
   assert.ok(exportedEntries[`gallery-memo-backup/${asset.path}`]);
 }
 assert.equal(await page.locator('.artwork-card').count(), 6);
@@ -772,8 +774,12 @@ await closePage(mobile);
 const completeBackupEntries = unzipSync(await readFile(completeBackupPath));
 const completeManifest = JSON.parse(strFromU8(completeBackupEntries['gallery-memo-backup/manifest.json']));
 const expectedGroup = JSON.parse(strFromU8(completeBackupEntries['gallery-memo-backup/groups.json'])).find((group) => group.id === 'A–01');
-const expectedCorrectedHash = completeManifest.assets.find((asset) => asset.id === expectedGroup.correctedAssetId).sha256;
-const expectedOriginalHash = completeManifest.assets.find((asset) => asset.id === expectedGroup.photos[0].assetId).sha256;
+const expectedCorrectedAsset = completeManifest.assets.find((asset) => asset.id === expectedGroup.correctedAssetId);
+const expectedOriginalAsset = completeManifest.assets.find((asset) => asset.id === expectedGroup.photos[0].assetId);
+const expectedCorrectedHash = expectedCorrectedAsset.sha256;
+const expectedOriginalHash = expectedOriginalAsset.sha256;
+assert.ok(expectedCorrectedAsset.path.endsWith('.webp'));
+assert.ok(expectedOriginalAsset.path.endsWith('.jpg'));
 function backupVariant(mutate) {
   const entries = { ...completeBackupEntries };
   mutate(entries);
@@ -846,6 +852,22 @@ const interruptedRestore = await restorePage.evaluate(async () => {
 assert.equal(interruptedRestore.name, 'AbortError');
 assert.deepEqual(interruptedRestore.workIds, originalRestoredIds);
 pass('损坏、缺图、版本不兼容与恢复中断均不会破坏现有作品库');
+
+const legacyBackup = backupVariant((entries) => {
+  const legacyAssets = completeManifest.assets.map((asset) => ({ ...asset, path: `assets/${asset.id}` }));
+  for (const asset of completeManifest.assets) {
+    entries[`gallery-memo-backup/assets/${asset.id}`] = entries[`gallery-memo-backup/${asset.path}`];
+    delete entries[`gallery-memo-backup/${asset.path}`];
+  }
+  entries['gallery-memo-backup/manifest.json'] = strToU8(JSON.stringify({ ...completeManifest, assets: legacyAssets }));
+});
+await restorePage.locator('#backupInput').setInputFiles({ name: 'legacy-without-extensions.zip', mimeType: 'application/zip', buffer: legacyBackup });
+await restorePage.locator('#confirmBackup').waitFor({ state: 'visible' });
+assert.equal(await restorePage.locator('#backupAssetCount').textContent(), `${completeManifest.assetCount} 张`);
+await restorePage.locator('#cancelBackup').click();
+await restorePage.locator('#backupDialog').waitFor({ state: 'hidden' });
+assert.equal(await restorePage.locator('.artwork-card').count(), 6);
+pass('新备份图片带正确扩展名，旧无扩展名备份仍可读取');
 
 await restorePage.locator('#backupInput').setInputFiles(completeBackupPath);
 await restorePage.locator('#confirmBackup').waitFor({ state: 'visible' });

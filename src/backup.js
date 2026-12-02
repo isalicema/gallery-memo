@@ -16,6 +16,38 @@ const SOURCE_FIELDS = {
   thumbnailSrc: 'thumbnailAssetId',
 };
 const assetStore = new AssetStore();
+const MIME_EXTENSIONS = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'image/avif': 'avif',
+  'image/gif': 'gif',
+  'image/tiff': 'tiff',
+};
+
+function ascii(bytes, start, length) {
+  return String.fromCharCode(...bytes.slice(start, start + length));
+}
+
+function assetExtension(mimeType, bytes) {
+  const fromMime = MIME_EXTENSIONS[String(mimeType || '').toLowerCase()];
+  if (fromMime) return fromMime;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
+  if (ascii(bytes, 0, 4) === '\x89PNG') return 'png';
+  if (ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') return 'webp';
+  if (ascii(bytes, 0, 4) === 'GIF8') return 'gif';
+  if (ascii(bytes, 0, 4) === 'II*\0' || ascii(bytes, 0, 4) === 'MM\0*') return 'tiff';
+  if (ascii(bytes, 4, 4) === 'ftyp') {
+    const brand = ascii(bytes, 8, 4);
+    if (['avif', 'avis'].includes(brand)) return 'avif';
+    if (['heic', 'heix', 'hevc', 'heim', 'heis'].includes(brand)) return 'heic';
+    if (['heif', 'hevi', 'hevm', 'hevs', 'mif1', 'msf1'].includes(brand)) return 'heif';
+  }
+  return 'bin';
+}
 
 function abortError() {
   return new DOMException('操作已取消', 'AbortError');
@@ -79,10 +111,12 @@ export async function createBackup(state, { signal, onProgress } = {}) {
     checkAbort(signal);
     const bytes = new Uint8Array(await asset.blob.arrayBuffer());
     asset.hash = await sha256(bytes);
+    asset.mimeType = asset.blob.type || 'application/octet-stream';
+    asset.path = `assets/${asset.id}.${assetExtension(asset.mimeType, bytes)}`;
     assetRecords.push({
       id: asset.id,
-      path: `assets/${asset.id}`,
-      mimeType: asset.blob.type || 'application/octet-stream',
+      path: asset.path,
+      mimeType: asset.mimeType,
       byteSize: asset.blob.size,
       sha256: asset.hash,
     });
@@ -110,7 +144,7 @@ export async function createBackup(state, { signal, onProgress } = {}) {
   index = 0;
   for (const asset of assets.values()) {
     checkAbort(signal);
-    files[`${ROOT}assets/${asset.id}`] = [new Uint8Array(await asset.blob.arrayBuffer()), { level: 0 }];
+    files[`${ROOT}${asset.path}`] = [new Uint8Array(await asset.blob.arrayBuffer()), { level: 0 }];
     index += 1;
     onProgress?.({ phase: 'pack', current: index, total: assets.size });
   }
@@ -196,9 +230,11 @@ export async function readBackup(file, { signal, onProgress } = {}) {
     if (!record || typeof record.id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(record.id) || ids.has(record.id)) {
       throw new Error('资产清单存在无效或重复 ID');
     }
-    if (record.path !== `assets/${record.id}`) throw new Error('资产路径不符合备份规范');
     const bytes = entries[`${ROOT}${record.path}`];
     if (!bytes) throw new Error(`备份缺少图片资产：${record.id}`);
+    const legacyPath = `assets/${record.id}`;
+    const portablePath = `assets/${record.id}.${assetExtension(record.mimeType, bytes)}`;
+    if (record.path !== legacyPath && record.path !== portablePath) throw new Error('资产路径或扩展名不符合备份规范');
     if (bytes.byteLength !== record.byteSize) throw new Error(`图片大小校验失败：${record.id}`);
     const hash = await sha256(bytes);
     if (hash !== record.sha256) throw new Error(`图片完整性校验失败：${record.id}`);
