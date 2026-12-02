@@ -1,4 +1,4 @@
-import { getFallbackAsset, putFallbackAsset } from './database.js';
+import { deleteFallbackAsset, getFallbackAsset, putFallbackAsset } from './database.js';
 
 export class AssetStore {
   constructor() {
@@ -39,5 +39,15 @@ export class AssetStore {
       if (!record?.blob) throw new Error(`图片资产缺失：${id}`);
       return record.blob;
     }
+  }
+
+  async delete(id) {
+    try {
+      const directory = await this.directory();
+      await directory.removeEntry(id);
+    } catch (error) {
+      if (error.name !== 'NotFoundError' && error.message !== 'OPFS unavailable') throw error;
+    }
+    await deleteFallbackAsset(id);
   }
 }

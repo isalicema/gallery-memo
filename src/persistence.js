@@ -91,9 +91,7 @@ async function hydrateGroup(group) {
   return group;
 }
 
-export async function loadAppState() {
-  const snapshot = await readSnapshot();
-  if (!snapshot.works.length) return null;
+export async function hydrateAppState(snapshot) {
   return {
     works: await Promise.all(snapshot.works.map(hydrateWork)),
     groups: await Promise.all(snapshot.groups.map(hydrateGroup)),
@@ -101,26 +99,41 @@ export async function loadAppState() {
   };
 }
 
+export async function loadAppState() {
+  const snapshot = await readSnapshot();
+  if (!snapshot.works.length && !snapshot.groups.length && !snapshot.meta) return null;
+  return hydrateAppState(snapshot);
+}
+
+export async function serializeAppState(state) {
+  const works = await Promise.all(state.works.map(serializeWork));
+  const groups = await Promise.all(state.groups.map(serializeGroup));
+  return {
+    works,
+    groups,
+    meta: {
+      activeGroupId: state.activeGroupId,
+      activePhotoId: state.activePhotoId,
+      editingWorkId: state.editingWorkId,
+      filter: state.filter,
+      density: state.density,
+      page: state.page,
+      visibleCount: state.visibleCount,
+      savedAt: new Date().toISOString(),
+    },
+  };
+}
+
 function saveNow(state) {
-  return Promise.all(state.works.map(serializeWork))
-    .then((works) => Promise.all(state.groups.map(serializeGroup)).then((groups) => ({ works, groups })))
-    .then(({ works, groups }) => writeSnapshot({
-      works,
-      groups,
-      meta: {
-        activeGroupId: state.activeGroupId,
-        activePhotoId: state.activePhotoId,
-        editingWorkId: state.editingWorkId,
-        filter: state.filter,
-        density: state.density,
-        page: state.page,
-        visibleCount: state.visibleCount,
-        savedAt: new Date().toISOString(),
-      },
-    }));
+  return serializeAppState(state).then(writeSnapshot);
 }
 
 export function saveAppState(state) {
   writeQueue = writeQueue.catch(() => {}).then(() => saveNow(state));
+  return writeQueue;
+}
+
+export function replaceAppState(snapshot) {
+  writeQueue = writeQueue.catch(() => {}).then(() => writeSnapshot(snapshot));
   return writeQueue;
 }

@@ -4,6 +4,7 @@ import { isImageCandidate, preparePhoto } from './src/photo-import.js';
 import { generateThumbnail } from './src/image-pipeline.js';
 import { recognizeLabel } from './src/local-ocr.js';
 import { applyOcrFields } from './src/label-fields.js';
+import { createBackup, readBackup, restoreBackup } from './src/backup.js';
 
 const ASSETS = './assets/';
 const PAGE_SIZE = 100;
@@ -65,6 +66,7 @@ const detailDialog = $('#detailDialog');
 const evidenceDialog = $('#evidenceDialog');
 const shareLabelDialog = $('#shareLabelDialog');
 const correctionDialog = $('#correctionDialog');
+const backupDialog = $('#backupDialog');
 const correctionStage = $('#correctionStage');
 const correctionImage = $('#correctionImage');
 let toastTimer;
@@ -79,6 +81,9 @@ let saveTimer = null;
 let saveRevision = 0;
 let persistenceReady = false;
 let restoration;
+let backupController = null;
+let pendingBackup = null;
+let backupBusy = false;
 
 function escapeHTML(value = '') {
   return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[char]);
@@ -130,26 +135,34 @@ function schedulePersistence() {
   saveTimer = setTimeout(flushPersistence, 300);
 }
 
+function applyPersistedState(persisted) {
+  state.works = persisted.works;
+  state.groups = persisted.groups;
+  state.activeGroupId = persisted.meta?.activeGroupId || persisted.groups[0]?.id || null;
+  state.activePhotoId = persisted.meta?.activePhotoId || persisted.groups[0]?.photos[0]?.id || null;
+  const restoredGroup = state.groups.find((group) => group.id === state.activeGroupId);
+  const restoredPhoto = restoredGroup?.photos.find((photo) => photo.id === state.activePhotoId);
+  state.inspectorPreview = restoredPhoto?.role === 'subject' && restoredGroup.corrected && restoredGroup.correctedSrc ? 'corrected' : 'original';
+  state.editingWorkId = persisted.meta?.editingWorkId || null;
+  state.filter = persisted.meta?.filter || 'all';
+  state.density = persisted.meta?.density || 3;
+  state.page = persisted.meta?.page || 0;
+  state.visibleCount = persisted.meta?.visibleCount || 30;
+  state.selectedGroups.clear();
+  state.selectedPhotos.clear();
+  state.lastSelectedPhoto = null;
+  state.tonalDraft = null;
+  state.tonalDirty = false;
+  document.querySelectorAll('[data-filter]').forEach((button) => button.classList.toggle('is-active', button.dataset.filter === state.filter));
+  document.querySelectorAll('[data-density]').forEach((button) => button.classList.toggle('is-active', Number(button.dataset.density) === state.density));
+  renderLibrary();
+  if (state.view === 'organizer') renderOrganizer();
+}
+
 async function restorePersistentState() {
   try {
     const persisted = await loadAppState();
-    if (persisted) {
-      state.works = persisted.works;
-      state.groups = persisted.groups;
-      state.activeGroupId = persisted.meta?.activeGroupId || persisted.groups[0]?.id || null;
-      state.activePhotoId = persisted.meta?.activePhotoId || persisted.groups[0]?.photos[0]?.id || null;
-      const restoredGroup = state.groups.find((group) => group.id === state.activeGroupId);
-      const restoredPhoto = restoredGroup?.photos.find((photo) => photo.id === state.activePhotoId);
-      state.inspectorPreview = restoredPhoto?.role === 'subject' && restoredGroup.corrected && restoredGroup.correctedSrc ? 'corrected' : 'original';
-      state.editingWorkId = persisted.meta?.editingWorkId || null;
-      state.filter = persisted.meta?.filter || 'all';
-      state.density = persisted.meta?.density || 3;
-      state.page = persisted.meta?.page || 0;
-      state.visibleCount = persisted.meta?.visibleCount || 30;
-      document.querySelectorAll('[data-filter]').forEach((button) => button.classList.toggle('is-active', button.dataset.filter === state.filter));
-      document.querySelectorAll('[data-density]').forEach((button) => button.classList.toggle('is-active', Number(button.dataset.density) === state.density));
-      renderLibrary();
-    }
+    if (persisted) applyPersistedState(persisted);
     persistenceReady = true;
     setSaveStatus('已保存到此浏览器');
   } catch (error) {
@@ -1667,20 +1680,150 @@ async function applyCorrection() {
   }
 }
 
-function exportArchive() {
-  const archive = {
-    format: 'gallery-memo/v0-ui-study',
-    exportedAt: new Date().toISOString(),
-    collection: '欧洲绘画 · 演示收藏',
-    works: state.works.map(({ evidence, ...work }) => ({ ...work, evidenceCount: evidence?.length || work.sourceCount })),
+function formatBytes(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function updateBackupProgress(progress) {
+  $('#backupProgress').hidden = false;
+  const bar = $('#backupProgressBar');
+  if (progress.total) {
+    bar.max = progress.total;
+    bar.value = progress.current;
+  } else {
+    bar.removeAttribute('value');
+  }
+  const labels = {
+    collect: `正在读取图片 ${progress.current || 0}`,
+    verify: `正在校验图片 ${progress.current} / ${progress.total}`,
+    pack: `正在打包图片 ${progress.current} / ${progress.total}`,
+    restore: `正在恢复图片 ${progress.current} / ${progress.total}`,
   };
-  const url = URL.createObjectURL(new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'gallery-memo-demo-archive.json';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast('已导出实验档案元数据 · 图片导出不在本页范围内');
+  $('#backupProgressText').textContent = labels[progress.phase] || '正在处理备份…';
+}
+
+function beginBackupOperation(title, description) {
+  backupBusy = true;
+  backupController = new AbortController();
+  $('#backupTitle').textContent = title;
+  $('#backupDescription').textContent = description;
+  $('#backupStats').hidden = true;
+  $('#backupError').hidden = true;
+  $('#confirmBackup').hidden = true;
+  $('#backupProgress').hidden = false;
+  $('#backupProgressBar').removeAttribute('value');
+  $('#backupProgressText').textContent = '正在准备…';
+  $('#cancelBackup').textContent = '取消';
+  if (!backupDialog.open) {
+    backupDialog.showModal();
+    lockBackground();
+  }
+}
+
+function finishBackupOperation() {
+  backupBusy = false;
+  backupController = null;
+}
+
+function showBackupError(error) {
+  finishBackupOperation();
+  $('#backupTitle').textContent = '备份操作未完成';
+  $('#backupDescription').textContent = '现有作品库没有被修改。你可以关闭窗口后重试。';
+  $('#backupProgress').hidden = true;
+  $('#confirmBackup').hidden = true;
+  $('#backupError').textContent = error.message;
+  $('#backupError').hidden = false;
+  $('#cancelBackup').textContent = '关闭';
+}
+
+function closeBackupOperation() {
+  backupController?.abort();
+  pendingBackup = null;
+  if (backupDialog.open) backupDialog.close();
+}
+
+async function exportArchive() {
+  if (backupBusy) return;
+  pendingBackup = null;
+  beginBackupOperation('正在生成完整备份', '作品、分组、原图、处理图和整理状态都会在本地打包，不会上传。');
+  try {
+    const { blob, manifest } = await createBackup(state, {
+      signal: backupController.signal,
+      onProgress: updateBackupProgress,
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `gallery-memo-${new Date().toISOString().slice(0, 10)}.zip`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    finishBackupOperation();
+    closeBackupOperation();
+    showToast(`完整备份已导出 · ${manifest.workCount} 件作品 · ${manifest.assetCount} 张图片`);
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      finishBackupOperation();
+      showToast('已取消完整备份');
+    } else showBackupError(error);
+  }
+}
+
+async function selectBackupFile(file) {
+  if (!file || backupBusy) return;
+  beginBackupOperation('正在检查备份', '先核对格式版本、作品关系与每张图片的完整性，此时不会修改当前作品库。');
+  try {
+    pendingBackup = await readBackup(file, {
+      signal: backupController.signal,
+      onProgress: updateBackupProgress,
+    });
+    finishBackupOperation();
+    const { manifest } = pendingBackup;
+    $('#backupTitle').textContent = '确认恢复这份备份？';
+    $('#backupDescription').textContent = `当前浏览器有 ${state.works.length} 件作品，备份中有 ${manifest.workCount} 件。恢复会替换当前作品库；如需保留现状，请先取消并导出当前备份。`;
+    $('#backupWorkCount').textContent = `${manifest.workCount} 件`;
+    $('#backupGroupCount').textContent = `${manifest.groupCount} 组`;
+    $('#backupAssetCount').textContent = `${manifest.assetCount} 张`;
+    $('#backupByteSize').textContent = formatBytes(manifest.totalBytes);
+    $('#backupStats').hidden = false;
+    $('#backupProgress').hidden = true;
+    $('#confirmBackup').hidden = false;
+    $('#cancelBackup').textContent = '取消';
+  } catch (error) {
+    pendingBackup = null;
+    if (error.name === 'AbortError') {
+      finishBackupOperation();
+      showToast('已取消备份检查');
+    } else showBackupError(error);
+  }
+}
+
+async function confirmBackupRestore() {
+  if (!pendingBackup || backupBusy) return;
+  const backup = pendingBackup;
+  beginBackupOperation('正在恢复完整作品库', '图片先写入临时资产并验证可读，全部完成后才一次性更新作品库。');
+  clearTimeout(saveTimer);
+  saveRevision += 1;
+  try {
+    const restored = await restoreBackup(backup, {
+      signal: backupController.signal,
+      onProgress: updateBackupProgress,
+    });
+    applyPersistedState(restored);
+    pendingBackup = null;
+    persistenceReady = true;
+    setSaveStatus('已保存到此浏览器');
+    finishBackupOperation();
+    closeBackupOperation();
+    renderLibrary();
+    showToast(`恢复完成 · ${restored.works.length} 件作品 · ${restored.groups.length} 个整理分组`);
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      finishBackupOperation();
+      pendingBackup = null;
+      showToast('已取消恢复，现有作品库未改变');
+    } else showBackupError(error);
+  }
 }
 
 document.addEventListener('click', async (event) => {
@@ -1714,6 +1857,18 @@ document.querySelectorAll('[data-density]').forEach((button) => button.addEventL
   renderLibrary();
 }));
 $('#exportButton').addEventListener('click', exportArchive);
+$('#importBackupButton').addEventListener('click', () => $('#backupInput').click());
+$('#backupInput').addEventListener('change', (event) => {
+  selectBackupFile(event.target.files[0]);
+  event.target.value = '';
+});
+$('#confirmBackup').addEventListener('click', confirmBackupRestore);
+$('#cancelBackup').addEventListener('click', closeBackupOperation);
+$('#closeBackup').addEventListener('click', closeBackupOperation);
+backupDialog.addEventListener('cancel', (event) => {
+  event.preventDefault();
+  closeBackupOperation();
+});
 $('#previousPage').addEventListener('click', () => goToPage(state.page - 1));
 $('#nextPage').addEventListener('click', () => goToPage(state.page + 1));
 const loadObserver = new IntersectionObserver((entries) => {
@@ -1950,6 +2105,7 @@ detailDialog.addEventListener('close', unlockBackground);
 evidenceDialog.addEventListener('close', unlockBackground);
 shareLabelDialog.addEventListener('close', unlockBackground);
 correctionDialog.addEventListener('close', unlockBackground);
+backupDialog.addEventListener('close', unlockBackground);
 correctionDialog.addEventListener('close', hideCorrectionLoupe);
 detailDialog.addEventListener('click', async (event) => {
   if (event.target === detailDialog) {

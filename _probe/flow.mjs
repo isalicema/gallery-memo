@@ -2,6 +2,8 @@ import { chromium } from 'playwright-core';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { makeImportFixtures } from './fixtures.mjs';
 
 const SHOTS = fileURLToPath(new URL('../shots/', import.meta.url));
@@ -66,8 +68,18 @@ pass('搜索、筛选、两列原比例错落与三列统一高度可用');
 const downloadPromise = page.waitForEvent('download');
 await page.locator('#exportButton').click();
 const download = await downloadPromise;
-assert.equal(download.suggestedFilename(), 'gallery-memo-demo-archive.json');
-pass('档案元数据可以导出');
+assert.match(download.suggestedFilename(), /^gallery-memo-.*\.zip$/);
+const exportedEntries = unzipSync(await readFile(await download.path()));
+const exportedManifest = JSON.parse(strFromU8(exportedEntries['gallery-memo-backup/manifest.json']));
+assert.equal(exportedManifest.format, 'gallery-memo-backup');
+assert.equal(exportedManifest.version, 1);
+assert.equal(exportedManifest.workCount, 6);
+assert.ok(exportedManifest.assetCount >= 6);
+for (const asset of exportedManifest.assets) {
+  assert.ok(exportedEntries[`gallery-memo-backup/${asset.path}`]);
+}
+assert.equal(await page.locator('.artwork-card').count(), 6);
+pass('完整备份 ZIP 包含版本化元数据与图片资产');
 
 await page.locator('[data-work-id="W-003"]').click();
 await page.locator('#detailDialog').waitFor({ state: 'visible' });
@@ -422,6 +434,14 @@ assert.deepEqual((await readTonalHistory()).draft, { brightness: 100, exposure: 
 await page.locator('#undoTonalButton').click();
 assert.equal((await readTonalHistory()).draft.brightness, 110);
 pass('亮度、曝光、对比度滑块生成真实调整图，刷新后保留参数、原底、处理图与操作历史');
+const completeBackupDownload = page.waitForEvent('download');
+await page.locator('.organizer-header [data-action="library"]').click();
+await page.locator('#exportButton').click();
+const completeBackup = await completeBackupDownload;
+const completeBackupPath = join(SHOTS, 'gallery-memo-complete-test.zip');
+await completeBackup.saveAs(completeBackupPath);
+await page.locator('.library-header [data-action="organizer"]').click();
+await page.locator('.work-group').first().waitFor({ state: 'visible' });
 assert.equal(await page.locator('.organizer-bottom-bar').evaluate((element) => getComputedStyle(element).position), 'static');
 await page.locator('#saveWorksButton').click();
 await page.locator('#saveReview').waitFor({ state: 'visible' });
@@ -748,6 +768,141 @@ assert.equal(await mobile.locator('#correctionLoupe').isVisible(), false);
 assert.equal(await mobile.locator('.corner-handle').count(), 4);
 pass('390px 作品库、整理台与校正页无横向溢出');
 await closePage(mobile);
+
+const completeBackupEntries = unzipSync(await readFile(completeBackupPath));
+const completeManifest = JSON.parse(strFromU8(completeBackupEntries['gallery-memo-backup/manifest.json']));
+const expectedGroup = JSON.parse(strFromU8(completeBackupEntries['gallery-memo-backup/groups.json'])).find((group) => group.id === 'A–01');
+const expectedCorrectedHash = completeManifest.assets.find((asset) => asset.id === expectedGroup.correctedAssetId).sha256;
+const expectedOriginalHash = completeManifest.assets.find((asset) => asset.id === expectedGroup.photos[0].assetId).sha256;
+function backupVariant(mutate) {
+  const entries = { ...completeBackupEntries };
+  mutate(entries);
+  return Buffer.from(zipSync(entries));
+}
+const invalidBackups = [
+  {
+    name: 'incompatible.zip',
+    expected: /不兼容的备份版本/,
+    buffer: backupVariant((entries) => {
+      const manifest = { ...completeManifest, version: 99 };
+      entries['gallery-memo-backup/manifest.json'] = strToU8(JSON.stringify(manifest));
+    }),
+  },
+  {
+    name: 'missing-asset.zip',
+    expected: /备份缺少图片资产/,
+    buffer: backupVariant((entries) => {
+      delete entries[`gallery-memo-backup/${completeManifest.assets[0].path}`];
+    }),
+  },
+  {
+    name: 'corrupt-asset.zip',
+    expected: /图片完整性校验失败/,
+    buffer: backupVariant((entries) => {
+      const path = `gallery-memo-backup/${completeManifest.assets[0].path}`;
+      const bytes = entries[path].slice();
+      bytes[0] ^= 255;
+      entries[path] = bytes;
+    }),
+  },
+];
+const restorePage = await makePage({ width: 1440, height: 1000 });
+const originalRestoredIds = await restorePage.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  return state.works.map((work) => work.id);
+});
+for (const invalid of invalidBackups) {
+  await restorePage.locator('#backupInput').setInputFiles({ name: invalid.name, mimeType: 'application/zip', buffer: invalid.buffer });
+  await restorePage.locator('#backupError').waitFor({ state: 'visible' });
+  assert.match(await restorePage.locator('#backupError').textContent(), invalid.expected);
+  const afterInvalidIds = await restorePage.evaluate(async () => {
+    const { state } = await import('./gallery-memo.js');
+    return state.works.map((work) => work.id);
+  });
+  assert.deepEqual(afterInvalidIds, originalRestoredIds);
+  assert.equal(await restorePage.locator('.artwork-card').count(), 6);
+  await restorePage.locator('#cancelBackup').click();
+  await restorePage.locator('#backupDialog').waitFor({ state: 'hidden' });
+}
+const interruptedRestore = await restorePage.evaluate(async () => {
+  const { readBackup, restoreBackup } = await import('./src/backup.js');
+  const blob = await (await fetch('./shots/gallery-memo-complete-test.zip')).blob();
+  const backup = await readBackup(blob);
+  const controller = new AbortController();
+  let failure;
+  try {
+    await restoreBackup(backup, {
+      signal: controller.signal,
+      onProgress: (progress) => {
+        if (progress.phase === 'restore') controller.abort();
+      },
+    });
+  } catch (error) {
+    failure = error;
+  }
+  const { state } = await import('./gallery-memo.js');
+  return { name: failure?.name, workIds: state.works.map((work) => work.id) };
+});
+assert.equal(interruptedRestore.name, 'AbortError');
+assert.deepEqual(interruptedRestore.workIds, originalRestoredIds);
+pass('损坏、缺图、版本不兼容与恢复中断均不会破坏现有作品库');
+
+await restorePage.locator('#backupInput').setInputFiles(completeBackupPath);
+await restorePage.locator('#confirmBackup').waitFor({ state: 'visible' });
+assert.match(await restorePage.locator('#backupDescription').textContent(), /当前浏览器有 6 件作品/);
+assert.equal(await restorePage.locator('#backupGroupCount').textContent(), '4 组');
+await restorePage.screenshot({ path: join(SHOTS, 'desktop-27-backup-restore-confirm.png') });
+await restorePage.locator('#cancelBackup').click();
+assert.equal(await restorePage.locator('.artwork-card').count(), 6);
+await restorePage.locator('#backupInput').setInputFiles(completeBackupPath);
+await restorePage.locator('#confirmBackup').waitFor({ state: 'visible' });
+await restorePage.evaluate(async () => {
+  const { writeSnapshot } = await import('./src/database.js');
+  await writeSnapshot({ works: [], groups: [], meta: null });
+});
+await restorePage.locator('#confirmBackup').click();
+await restorePage.locator('#backupDialog').waitFor({ state: 'hidden', timeout: 30000 });
+const restoredBackupState = await restorePage.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  const group = state.groups.find((item) => item.id === 'A–01');
+  const hashSource = async (source) => {
+    const bytes = await (await fetch(source)).arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
+  };
+  return {
+    workIds: state.works.map((work) => work.id),
+    groupCount: state.groups.length,
+    activeGroupId: state.activeGroupId,
+    title: group.metadata.title,
+    labelText: group.labelText,
+    roles: group.photos.map((photo) => photo.role),
+    adjustments: group.tonalAdjustments,
+    historyLength: group.tonalHistory?.length,
+    correctedHash: await hashSource(group.correctedSrc),
+    originalHash: await hashSource(group.photos[0].src),
+  };
+});
+assert.deepEqual(restoredBackupState.workIds, originalRestoredIds);
+assert.equal(restoredBackupState.groupCount, 4);
+assert.equal(restoredBackupState.activeGroupId, 'A–01');
+assert.equal(restoredBackupState.title, expectedGroup.metadata.title);
+assert.equal(restoredBackupState.labelText, expectedGroup.labelText);
+assert.deepEqual(restoredBackupState.roles, expectedGroup.photos.map((photo) => photo.role));
+assert.deepEqual(restoredBackupState.adjustments, { brightness: 110, exposure: .1, contrast: 110 });
+assert.equal(restoredBackupState.historyLength, 3);
+assert.equal(restoredBackupState.correctedHash, expectedCorrectedHash);
+assert.equal(restoredBackupState.originalHash, expectedOriginalHash);
+await restorePage.reload({ waitUntil: 'networkidle' });
+await restorePage.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await restorePage.locator('.library-header [data-action="organizer"]').click();
+await restorePage.locator('.work-group').first().waitFor({ state: 'visible' });
+assert.equal(await restorePage.locator('.work-group').count(), 4);
+assert.equal(await restorePage.locator('[data-preview-mode="corrected"]').getAttribute('class'), 'is-active');
+assert.ok((await restorePage.locator('.inspector-preview img').getAttribute('src')).startsWith('blob:'));
+await restorePage.screenshot({ path: join(SHOTS, 'desktop-28-backup-restored.png'), fullPage: true });
+pass('清空后恢复保留作品ID、照片角色、展签、原图、处理图与微调历史');
+await closePage(restorePage);
 
 assert.deepEqual(errors, []);
 pass('全流程无浏览器脚本错误');

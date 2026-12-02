@@ -42,7 +42,7 @@
           <div class="collection-identity"><span class="collection-number">01</span><div><strong>欧洲绘画 · 演示收藏</strong><small>2026.11.18 — 2026.11.21</small></div></div>
           <div class="collection-stat"><strong id="collectionWorks">6</strong><span>件作品</span></div>
           <div class="collection-stat"><strong>14</strong><span>张现场照片</span></div>
-          <button class="text-button" id="exportButton">导出档案 <span>↗</span></button>
+          <div class="collection-actions"><button class="text-button" id="importBackupButton">恢复备份</button><button class="text-button" id="exportButton">完整备份 <span>↗</span></button><input id="backupInput" type="file" accept=".zip,application/zip" hidden></div>
         </div>
 
         <div class="library-toolbar reveal delay-2">
@@ -176,6 +176,22 @@
           <p class="processing-note" id="processingNote">计算在当前浏览器内完成</p>
         </aside>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="backupDialog" class="backup-dialog">
+    <div class="backup-shell">
+      <header class="backup-header"><div><p class="eyebrow">PORTABLE COLLECTION</p><h2 id="backupTitle">完整备份与恢复</h2></div><button class="icon-button" id="closeBackup" aria-label="关闭备份窗口">×</button></header>
+      <p class="backup-description" id="backupDescription">作品、照片、处理图和整理状态都在本地打包，不会上传。</p>
+      <dl class="backup-stats" id="backupStats" hidden>
+        <div><dt>备份作品</dt><dd id="backupWorkCount">—</dd></div>
+        <div><dt>整理分组</dt><dd id="backupGroupCount">—</dd></div>
+        <div><dt>图片资产</dt><dd id="backupAssetCount">—</dd></div>
+        <div><dt>文件大小</dt><dd id="backupByteSize">—</dd></div>
+      </dl>
+      <div class="backup-progress" id="backupProgress" hidden><progress id="backupProgressBar" max="1" value="0"></progress><span id="backupProgressText">正在准备…</span></div>
+      <p class="backup-error" id="backupError" role="alert" hidden></p>
+      <footer class="backup-footer"><span>ZIP · 格式版本 1 · 本地处理</span><div><button class="button button-small button-quiet" id="cancelBackup">取消</button><button class="button button-small button-primary" id="confirmBackup" hidden>清空并恢复 <span>→</span></button></div></footer>
     </div>
   </dialog>
 

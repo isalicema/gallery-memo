@@ -75,3 +75,10 @@ export async function getFallbackAsset(id) {
   const transaction = database.transaction('assets', 'readonly');
   return requestResult(transaction.objectStore('assets').get(id));
 }
+
+export async function deleteFallbackAsset(id) {
+  const database = await openDatabase();
+  const transaction = database.transaction('assets', 'readwrite');
+  transaction.objectStore('assets').delete(id);
+  await transactionDone(transaction);
+}
