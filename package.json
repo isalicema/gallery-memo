@@ -12,6 +12,7 @@
     "playwright-core": "^1.62.1"
   },
   "dependencies": {
+    "@techstark/opencv-js": "^5.0.0-release.1",
     "@tesseract.js-data/chi_sim": "^1.0.0",
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/hye": "^1.0.0",

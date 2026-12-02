@@ -5,6 +5,8 @@ import { generateThumbnail } from './src/image-pipeline.js';
 import { recognizeLabel } from './src/local-ocr.js';
 import { applyOcrFields } from './src/label-fields.js';
 import { createBackup, readBackup, restoreBackup } from './src/backup.js';
+import { analyzePhoto } from './src/visual-analysis.js';
+import { createVisualPlan } from './src/visual-features.js';
 
 const ASSETS = './assets/';
 const PAGE_SIZE = 100;
@@ -54,6 +56,9 @@ const state = {
   ocrLanguage: 'eng+hye',
   tonalDraft: null,
   tonalDirty: false,
+  visualMerges: [],
+  visualStats: createVisualStats(),
+  visualAnalyzedAt: null,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -84,6 +89,7 @@ let restoration;
 let backupController = null;
 let pendingBackup = null;
 let backupBusy = false;
+let visualBusy = false;
 
 function escapeHTML(value = '') {
   return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[char]);
@@ -153,6 +159,9 @@ function applyPersistedState(persisted) {
   state.lastSelectedPhoto = null;
   state.tonalDraft = null;
   state.tonalDirty = false;
+  state.visualMerges = persisted.meta?.visualMerges || [];
+  state.visualStats = { ...createVisualStats(), ...persisted.meta?.visualStats };
+  state.visualAnalyzedAt = persisted.meta?.visualAnalyzedAt || null;
   document.querySelectorAll('[data-filter]').forEach((button) => button.classList.toggle('is-active', button.dataset.filter === state.filter));
   document.querySelectorAll('[data-density]').forEach((button) => button.classList.toggle('is-active', Number(button.dataset.density) === state.density));
   renderLibrary();
@@ -521,6 +530,171 @@ function photoRoleText(photo) {
   return photo.role !== 'label' && photo.hasLabel ? `${base}＋展签` : base;
 }
 
+function createVisualStats() {
+  return {
+    suggestedRoles: 0,
+    acceptedRoles: 0,
+    correctedRoles: 0,
+    ignoredRoles: 0,
+    suggestedMerges: 0,
+    acceptedMerges: 0,
+    rejectedMerges: 0,
+    manualRoleChanges: 0,
+    manualMerges: 0,
+    manualSplits: 0,
+  };
+}
+
+function allOrganizerPhotos() {
+  return state.groups.flatMap((group) => group.photos.map((photo) => ({ group, photo })));
+}
+
+function updateRoleSuggestionStatus(photo, status) {
+  const suggestion = photo.visualSuggestion;
+  if (!suggestion || suggestion.status === status) return;
+  const stats = state.visualStats;
+  if (suggestion.status === 'accepted') stats.acceptedRoles -= 1;
+  if (suggestion.status === 'corrected') stats.correctedRoles -= 1;
+  if (suggestion.status === 'ignored') stats.ignoredRoles -= 1;
+  if (status === 'accepted') stats.acceptedRoles += 1;
+  if (status === 'corrected') stats.correctedRoles += 1;
+  if (status === 'ignored') stats.ignoredRoles += 1;
+  suggestion.status = status;
+}
+
+function assignPhotoRole(group, photo, role) {
+  if (!photo || photo.role === role) return false;
+  if (['subject', 'label'].includes(role)) {
+    group.photos.forEach((item) => {
+      if (item !== photo && item.role === role) item.role = 'extra';
+    });
+  }
+  if (role === 'subject') {
+    group.corrected = false;
+    group.correctedSrc = null;
+    group.correctedAssetId = null;
+  }
+  if (role === 'label') photo.hasLabel = true;
+  photo.role = role;
+  return true;
+}
+
+function applyPhotoRoleSuggestion(group, photo) {
+  if (photo.visualSuggestion?.status !== 'pending') return false;
+  assignPhotoRole(group, photo, photo.visualSuggestion.role);
+  updateRoleSuggestionStatus(photo, 'accepted');
+  return true;
+}
+
+function applyAllVisualRoles() {
+  let applied = 0;
+  allOrganizerPhotos().forEach(({ group, photo }) => {
+    if (applyPhotoRoleSuggestion(group, photo)) applied += 1;
+  });
+  if (!applied) return;
+  state.inspectorPreview = 'original';
+  state.saveReview = false;
+  renderOrganizer();
+  schedulePersistence();
+  showToast(`已采用 ${applied} 项角色建议，可在右侧继续修正`);
+}
+
+function applyOneVisualRole(photoId) {
+  const target = allOrganizerPhotos().find(({ photo }) => photo.id === photoId);
+  if (!target || !applyPhotoRoleSuggestion(target.group, target.photo)) return;
+  state.saveReview = false;
+  renderOrganizer();
+  schedulePersistence();
+}
+
+function ignoreVisualRole(photoId) {
+  const target = allOrganizerPhotos().find(({ photo }) => photo.id === photoId);
+  if (!target?.photo.visualSuggestion || target.photo.visualSuggestion.status === 'ignored') return;
+  const { group, photo } = target;
+  const previousRole = photo.visualSuggestion.previousRole || 'unassigned';
+  updateRoleSuggestionStatus(photo, 'ignored');
+  assignPhotoRole(group, photo, previousRole);
+  renderOrganizer();
+  schedulePersistence();
+}
+
+function renderVisualPanel() {
+  const panel = $('#visualPanel');
+  panel.hidden = !state.visualAnalyzedAt && !visualBusy;
+  if (panel.hidden) return;
+  const pendingMerges = state.visualMerges.filter((suggestion) => suggestion.status === 'pending'
+    && state.groups.some((group) => group.id === suggestion.sourceId)
+    && state.groups.some((group) => group.id === suggestion.targetId));
+  $('#visualMergeList').innerHTML = pendingMerges.map((suggestion) => `<div class="visual-merge-item"><span><strong>${suggestion.sourceId} ↔ ${suggestion.targetId}</strong> · 可能是同一作品 <b>${suggestion.confidence}%</b><small>${suggestion.reason}</small></span><button class="text-button" data-accept-visual-merge="${suggestion.id}">确认合并</button><button class="text-button" data-ignore-visual-merge="${suggestion.id}">忽略</button></div>`).join('');
+  const stats = state.visualStats;
+  const directRate = stats.suggestedRoles ? Math.round(stats.acceptedRoles / stats.suggestedRoles * 100) : 0;
+  const savedOperations = stats.acceptedRoles + stats.acceptedMerges;
+  $('#visualStats').textContent = `角色建议 ${stats.suggestedRoles} 项 · 直接采用 ${stats.acceptedRoles} · 修正 ${stats.correctedRoles} · 忽略 ${stats.ignoredRoles} ｜ 合并建议 ${stats.suggestedMerges} 项 · 采用 ${stats.acceptedMerges} · 忽略 ${stats.rejectedMerges} ｜ 直接采用率 ${directRate}% · 约少做 ${savedOperations} 次手动操作`;
+  $('#applyVisualRoles').disabled = !allOrganizerPhotos().some(({ photo }) => photo.visualSuggestion?.status === 'pending');
+}
+
+async function runVisualSuggestions(announce = true) {
+  if (visualBusy || !state.groups.length) return;
+  visualBusy = true;
+  const button = $('#visualAnalysisButton');
+  button.disabled = true;
+  try {
+    const photos = allOrganizerPhotos();
+    for (let index = 0; index < photos.length; index += 1) {
+      const { photo } = photos[index];
+      button.textContent = `视觉分析 ${index + 1} / ${photos.length}`;
+      if (!photo.visualFeatures) {
+        const response = await fetch(photo.src);
+        if (!response.ok) throw new Error(`无法读取 ${photo.id}`);
+        photo.visualFeatures = await analyzePhoto(await response.blob());
+      }
+    }
+    const labelCandidates = photos.filter(({ photo }) => photo.visualFeatures?.labelCandidate && !photo.visualFeatures.textChecked);
+    for (let index = 0; index < labelCandidates.length; index += 1) {
+      const { photo } = labelCandidates[index];
+      button.textContent = `验证展签文字 ${index + 1} / ${labelCandidates.length}`;
+      try {
+        const result = await recognizeLabel(photo, state.ocrLanguage, null, { preprocess: false });
+        const compactLength = result.text.replace(/\s/g, '').length;
+        const letterCount = (result.text.match(/[\p{L}]/gu) || []).length;
+        photo.visualFeatures.textLength = compactLength;
+        photo.visualFeatures.textValidated = compactLength >= 24 && letterCount >= 12;
+      } catch (error) {
+        photo.visualFeatures.textValidated = false;
+      }
+      photo.visualFeatures.textChecked = true;
+    }
+    const plan = createVisualPlan(state.groups);
+    for (const [photoId, suggestion] of Object.entries(plan.roles)) {
+      const target = allOrganizerPhotos().find(({ photo }) => photo.id === photoId);
+      if (!target) continue;
+      const existing = target.photo.visualSuggestion;
+      if (existing && existing.role === suggestion.role) {
+        target.photo.visualSuggestion = { ...suggestion, status: existing.status, previousRole: existing.previousRole };
+      } else {
+        target.photo.visualSuggestion = suggestion;
+        state.visualStats.suggestedRoles += 1;
+      }
+    }
+    for (const suggestion of plan.merges) {
+      if (state.visualMerges.some((item) => item.id === suggestion.id)) continue;
+      state.visualMerges.push(suggestion);
+      state.visualStats.suggestedMerges += 1;
+    }
+    state.visualAnalyzedAt = new Date().toISOString();
+    renderOrganizer();
+    schedulePersistence();
+    if (announce) showToast(`视觉分析完成：${Object.keys(plan.roles).length} 项角色建议，${plan.merges.length} 项跨组相似建议`);
+  } catch (error) {
+    showToast(`视觉分析失败：${error.message}`);
+  } finally {
+    visualBusy = false;
+    button.disabled = false;
+    button.textContent = state.visualAnalyzedAt ? '重新分析' : '视觉建议';
+    renderVisualPanel();
+  }
+}
+
 function groupStatus(group) {
   const hasSubject = group.photos.some((photo) => photo.role === 'subject');
   const hasLabel = group.photos.some(photoHasLabel);
@@ -542,6 +716,7 @@ function renderOrganizer() {
         <img src="${photo.thumbnailSrc || photo.src}" alt="${photoRoleText(photo)}">
         <span class="photo-time">${photo.time}</span>
         <span class="photo-role ${photo.role === 'unassigned' ? 'unassigned' : ''}">${photoRoleText(photo)}</span>
+        ${photo.visualSuggestion ? `<span class="visual-role-badge">视觉 ${photo.visualSuggestion.confidence}%</span>` : ''}
       </div>`).join('');
     return `${groupIndex ? '<div class="timeline-gap">间隔 04:12</div>' : ''}
       <article class="work-group ${group.id === state.activeGroupId ? 'is-active' : ''} ${state.selectedGroups.has(group.id) ? 'is-selected' : ''}" data-group="${group.id}">
@@ -559,6 +734,7 @@ function renderOrganizer() {
       </article>`;
   }).join('');
   renderPhotoSelection();
+  renderVisualPanel();
   renderInspector();
   renderSaveReview();
 }
@@ -766,6 +942,7 @@ function renderInspector() {
     <div class="inspector-preview"><img src="${previewSrc}" alt="${showCorrected ? '校正后作品' : `${photoRoleText(photo)}预览`}" style="filter:${showCorrected && state.tonalDirty ? tonalFilter(group) : 'none'}"></div>
     ${showCorrected ? tonalControls(group) : ''}
     <div class="inspector-section">
+      ${photo.visualSuggestion ? `<div class="visual-role-suggestion"><strong>视觉建议：${ROLE_LABELS[photo.visualSuggestion.role]} · ${photo.visualSuggestion.confidence}%</strong><p>${photo.visualSuggestion.reason}。当前状态：${{ pending: '待确认', accepted: '已采用', corrected: '已修正', ignored: '已忽略' }[photo.visualSuggestion.status]}</p><div><button class="text-button" data-accept-visual-role="${photo.id}" ${photo.visualSuggestion.status !== 'pending' ? 'disabled' : ''}>采用建议</button><button class="text-button" data-ignore-visual-role="${photo.id}" ${photo.visualSuggestion.status === 'ignored' ? 'disabled' : ''}>忽略建议</button></div></div>` : ''}
       <span class="field-label">主要用途</span>
       <div class="role-switch">${['subject', 'context', 'label', 'extra'].map((role) => `<button data-role="${role}" class="${photo.role === role ? 'is-active' : ''}">${ROLE_LABELS[role].replace('作品', '').replace('现场', '')}</button>`).join('')}</div>
       <label class="label-presence"><input type="checkbox" id="containsLabel" ${photoHasLabel(photo) ? 'checked' : ''}><span><strong>这张照片包含展签</strong><small>不改变主要用途，可直接用于 OCR</small></span></label>
@@ -831,12 +1008,15 @@ function selectGroup(groupId, photoId = null) {
   renderOrganizer();
 }
 
-function mergeSelectedGroups() {
-  if (state.selectedGroups.size < 2) return;
-  const selected = state.groups.filter((group) => state.selectedGroups.has(group.id));
+function mergeSelectedGroups(visualSuggestion = null) {
+  const selected = visualSuggestion
+    ? state.groups.filter((group) => [visualSuggestion.sourceId, visualSuggestion.targetId].includes(group.id))
+    : state.groups.filter((group) => state.selectedGroups.has(group.id));
+  if (selected.length < 2) return;
   const target = selected[0];
+  const mergeIds = new Set(selected.map((group) => group.id));
   target.photos = selected.flatMap((group) => group.photos);
-  state.groups = state.groups.filter((group) => group.id === target.id || !state.selectedGroups.has(group.id));
+  state.groups = state.groups.filter((group) => !mergeIds.has(group.id) || group.id === target.id);
   state.selectedGroups.clear();
   state.selectedPhotos.clear();
   state.lastSelectedPhoto = null;
@@ -844,15 +1024,34 @@ function mergeSelectedGroups() {
   state.inspectorPreview = 'original';
   state.activeGroupId = target.id;
   state.activePhotoId = target.photos[0]?.id || null;
+  const selectedIds = selected.map((group) => group.id).sort().join('::');
+  const matchingSuggestion = visualSuggestion || state.visualMerges.find((suggestion) => suggestion.status === 'pending'
+    && [suggestion.sourceId, suggestion.targetId].sort().join('::') === selectedIds);
+  if (matchingSuggestion?.status === 'pending') {
+    matchingSuggestion.status = 'accepted';
+    state.visualStats.acceptedMerges += 1;
+  } else if (!visualSuggestion) {
+    state.visualStats.manualMerges += 1;
+  }
   renderOrganizer();
   schedulePersistence();
   showToast(`已将 ${selected.length} 个分组合并为 ${target.id}`);
+}
+
+function ignoreVisualMerge(id) {
+  const suggestion = state.visualMerges.find((item) => item.id === id && item.status === 'pending');
+  if (!suggestion) return;
+  suggestion.status = 'rejected';
+  state.visualStats.rejectedMerges += 1;
+  renderOrganizer();
+  schedulePersistence();
 }
 
 function splitActivePhoto() {
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   const photoIndex = group?.photos.findIndex((photo) => photo.id === state.activePhotoId) ?? -1;
   if (!group || photoIndex < 0 || group.photos.length < 2) return;
+  state.visualStats.manualSplits += 1;
   const [photo] = group.photos.splice(photoIndex, 1);
   const numericIds = state.groups.map((item) => Number(item.id.replace(/\D/g, '')) || 0);
   const id = `A–${String(Math.max(...numericIds) + 1).padStart(2, '0')}`;
@@ -960,6 +1159,9 @@ async function handleFiles(files) {
     state.selectedGroups.clear();
     state.selectedPhotos.clear();
     state.lastSelectedPhoto = null;
+    state.visualMerges = [];
+    state.visualStats = createVisualStats();
+    state.visualAnalyzedAt = null;
     state.activeGroupId = groups[0].id;
     state.activePhotoId = groups[0].photos[0].id;
     await switchView('organizer');
@@ -971,6 +1173,7 @@ async function handleFiles(files) {
       failures.length ? `${failures.length} 张失败：${failures.join('、')}` : '',
     ].filter(Boolean).join('；');
     showToast(details);
+    runVisualSuggestions(false);
   } finally {
     uploadButton.disabled = false;
     importStepButton.disabled = false;
@@ -999,6 +1202,7 @@ function splitChosenPhotos() {
     group.photos = group.photos.filter((photo) => !state.selectedPhotos.has(photo.id));
   });
   if (!chosen.length) return;
+  state.visualStats.manualSplits += 1;
   const source = sourceGroups.length === 1 ? sourceGroups[0] : null;
   const numericIds = state.groups.map((item) => Number(item.id.replace(/\D/g, '')) || 0);
   const id = `A–${String(Math.max(0, ...numericIds) + 1).padStart(2, '0')}`;
@@ -1875,7 +2079,18 @@ const loadObserver = new IntersectionObserver((entries) => {
   if (entries.some((entry) => entry.isIntersecting) && state.view === 'library') loadNextBatch();
 }, { rootMargin: '600px 0px' });
 loadObserver.observe($('#scrollSentinel'));
-$('#mergeButton').addEventListener('click', mergeSelectedGroups);
+$('#mergeButton').addEventListener('click', () => mergeSelectedGroups());
+$('#visualAnalysisButton').addEventListener('click', () => runVisualSuggestions());
+$('#applyVisualRoles').addEventListener('click', applyAllVisualRoles);
+$('#visualMergeList').addEventListener('click', (event) => {
+  const accept = event.target.closest('[data-accept-visual-merge]');
+  if (accept) {
+    const suggestion = state.visualMerges.find((item) => item.id === accept.dataset.acceptVisualMerge);
+    if (suggestion) mergeSelectedGroups(suggestion);
+  }
+  const ignore = event.target.closest('[data-ignore-visual-merge]');
+  if (ignore) ignoreVisualMerge(ignore.dataset.ignoreVisualMerge);
+});
 $('#correctButton').addEventListener('click', openCorrection);
 $('#saveWorksButton').addEventListener('click', reviewSaveWorks);
 $('#cancelSaveWorks').addEventListener('click', () => {
@@ -1918,6 +2133,9 @@ $('#demoResetButton').addEventListener('click', async () => {
   state.selectedGroups.clear();
   state.selectedPhotos.clear();
   state.lastSelectedPhoto = null;
+  state.visualMerges = [];
+  state.visualStats = createVisualStats();
+  state.visualAnalyzedAt = null;
   state.activeGroupId = state.groups[0].id;
   state.activePhotoId = state.groups[0].photos[0].id;
   renderOrganizer();
@@ -2003,25 +2221,22 @@ inspector.addEventListener('click', async (event) => {
   if (event.target.closest('#redoTonalButton')) moveTonalHistory(1);
   if (event.target.closest('#resetTonalButton')) resetTonal();
   if (event.target.closest('#applyTonalButton')) await applyTonalChanges();
+  const acceptVisualRole = event.target.closest('[data-accept-visual-role]');
+  if (acceptVisualRole) applyOneVisualRole(acceptVisualRole.dataset.acceptVisualRole);
+  const ignoreVisualRoleButton = event.target.closest('[data-ignore-visual-role]');
+  if (ignoreVisualRoleButton) ignoreVisualRole(ignoreVisualRoleButton.dataset.ignoreVisualRole);
   const roleButton = event.target.closest('[data-role]');
   if (roleButton) {
     const group = state.groups.find((item) => item.id === state.activeGroupId);
     const photo = group?.photos.find((item) => item.id === state.activePhotoId);
     const role = roleButton.dataset.role;
-    if (photo && ['subject', 'label'].includes(role)) {
-      group.photos.forEach((item) => {
-        if (item !== photo && item.role === role) item.role = 'extra';
-      });
-    }
     if (photo) {
-      const previousRole = photo.role;
-      photo.role = role;
-      if (role === 'subject' && previousRole !== 'subject') {
-        group.corrected = false;
-        group.correctedSrc = null;
-        group.correctedAssetId = null;
+      const changed = assignPhotoRole(group, photo, role);
+      if (changed && photo.visualSuggestion) {
+        updateRoleSuggestionStatus(photo, photo.visualSuggestion.role === role ? 'accepted' : 'corrected');
+      } else if (changed) {
+        state.visualStats.manualRoleChanges += 1;
       }
-      if (role === 'label') photo.hasLabel = true;
       state.inspectorPreview = 'original';
       state.saveReview = false;
     }

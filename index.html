@@ -97,9 +97,16 @@
             <button class="button button-small button-quiet" id="uploadButton">导入照片</button>
             <input id="fileInput" type="file" accept="image/*" multiple hidden>
             <button class="button button-small button-outline" id="mergeButton" disabled>合并所选</button>
+            <button class="button button-small button-quiet" id="visualAnalysisButton">视觉建议</button>
             <button class="button button-small button-primary" id="correctButton">校正主体 <span>→</span></button>
           </div>
         </div>
+
+        <section class="visual-panel" id="visualPanel" aria-label="本地视觉建议" hidden>
+          <header class="visual-heading"><div><span class="live-dot"></span><strong>本地视觉建议</strong><small id="visualEngine">相似度与画面线索 · 不上传照片</small></div><button class="text-button" id="applyVisualRoles">采用全部角色建议</button></header>
+          <div class="visual-merge-list" id="visualMergeList"></div>
+          <footer class="visual-stats" id="visualStats">正在等待分析结果</footer>
+        </section>
 
         <div class="photo-selection-bar" id="photoSelectionBar" hidden>
           <span id="photoSelectionSummary">已选择 0 张照片</span>

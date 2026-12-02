@@ -119,6 +119,9 @@ export async function serializeAppState(state) {
       density: state.density,
       page: state.page,
       visibleCount: state.visibleCount,
+      visualMerges: state.visualMerges,
+      visualStats: state.visualStats,
+      visualAnalyzedAt: state.visualAnalyzedAt,
       savedAt: new Date().toISOString(),
     },
   };

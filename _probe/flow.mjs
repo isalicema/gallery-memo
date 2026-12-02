@@ -926,6 +926,79 @@ await restorePage.screenshot({ path: join(SHOTS, 'desktop-28-backup-restored.png
 pass('清空后恢复保留作品ID、照片角色、展签、原图、处理图与微调历史');
 await closePage(restorePage);
 
+const visualPage = await makePage({ width: 1440, height: 1000 });
+await visualPage.locator('.library-header [data-action="organizer"]').click();
+await visualPage.locator('.work-group').first().waitFor({ state: 'visible' });
+await visualPage.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  state.groups.forEach((group) => group.photos.forEach((photo) => { photo.role = 'unassigned'; }));
+});
+await visualPage.locator('#visualAnalysisButton').click();
+await visualPage.waitForFunction(() => !document.querySelector('#visualAnalysisButton').disabled && !document.querySelector('#visualPanel').hidden);
+const initialVisualRoles = await visualPage.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  return Object.fromEntries(state.groups[0].photos.map((photo) => [photo.id, photo.visualSuggestion?.role]));
+});
+assert.deepEqual(initialVisualRoles, { 'A–01-P1': 'subject', 'A–01-P2': 'context', 'A–01-P3': 'label' });
+assert.equal(await visualPage.locator('[data-accept-visual-merge]').count(), 0);
+await visualPage.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  const source = state.groups.find((group) => group.id === 'A–01');
+  const context = structuredClone(source.photos[1]);
+  context.id = 'A–90-P1';
+  context.role = 'unassigned';
+  delete context.visualSuggestion;
+  state.groups.push({
+    id: 'A–90',
+    photos: [context],
+    metadata: { title: '', artist: '', year: '', originalTitle: '', medium: '' },
+    ocrDone: false,
+    corrected: false,
+    correctedSrc: null,
+  });
+});
+await visualPage.locator('#visualAnalysisButton').click();
+await visualPage.locator('[data-accept-visual-merge]').first().waitFor({ state: 'visible', timeout: 5000 });
+const mergeSuggestion = await visualPage.locator('[data-accept-visual-merge]').first().getAttribute('data-accept-visual-merge');
+assert.equal(mergeSuggestion, 'A–01::A–90');
+await visualPage.screenshot({ path: join(SHOTS, 'desktop-29-visual-suggestions.png'), fullPage: true });
+await visualPage.locator('[data-accept-visual-merge="A–01::A–90"]').click();
+assert.equal(await visualPage.locator('.work-group').count(), 4);
+await visualPage.locator('#applyVisualRoles').click();
+await visualPage.locator('[data-photo-id="A–01-P2"]').click();
+await visualPage.locator('[data-role="extra"]').click();
+await visualPage.locator('[data-photo-id="A–01-P3"]').click();
+await visualPage.locator('[data-ignore-visual-role="A–01-P3"]').click();
+const visualMetrics = await visualPage.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  return state.visualStats;
+});
+assert.equal(visualMetrics.suggestedRoles, 10);
+assert.equal(visualMetrics.acceptedRoles, 8);
+assert.equal(visualMetrics.correctedRoles, 1);
+assert.equal(visualMetrics.ignoredRoles, 1);
+assert.equal(visualMetrics.suggestedMerges, 1);
+assert.equal(visualMetrics.acceptedMerges, 1);
+assert.match(await visualPage.locator('#visualStats').textContent(), /约少做 9 次手动操作/);
+await visualPage.screenshot({ path: join(SHOTS, 'desktop-30-visual-metrics.png'), fullPage: true });
+pass('本地视觉角色建议、跨组相似合并及人工修正统计可用');
+
+await visualPage.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await visualPage.reload({ waitUntil: 'networkidle' });
+await visualPage.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await visualPage.locator('.library-header [data-action="organizer"]').click();
+await visualPage.locator('#visualPanel').waitFor({ state: 'visible' });
+const restoredVisualStats = await visualPage.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  return state.visualStats;
+});
+assert.deepEqual(restoredVisualStats, visualMetrics);
+await visualPage.setViewportSize({ width: 390, height: 844 });
+assert.ok(await visualPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+await visualPage.screenshot({ path: join(SHOTS, 'mobile-09-visual-suggestions.png'), fullPage: true });
+pass('视觉建议与统计刷新后恢复，390px 无横向溢出');
+await closePage(visualPage);
+
 assert.deepEqual(errors, []);
 pass('全流程无浏览器脚本错误');
 console.log(JSON.stringify({ checks: checks.length, errors, shots: SHOTS }, null, 2));
