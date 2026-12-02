@@ -150,6 +150,11 @@ pass('照片右键菜单可校正、共享展签并禁用不适用操作');
 
 await page.locator('[data-photo-id="A–01-P3"]').click();
 await page.locator('#ocrButton').click();
+await page.locator('#correctionDialog').waitFor({ state: 'visible' });
+await page.waitForFunction(() => !document.querySelector('#applyCorrection').disabled);
+assert.match(await page.locator('#correctionTitle').textContent(), /框选展签/);
+await page.screenshot({ path: join(SHOTS, 'desktop-24-label-region.png') });
+await page.locator('#applyCorrection').click();
 await page.locator('#ocrRawText').waitFor({ state: 'visible', timeout: 120000 });
 const recognizedRawText = await page.locator('#ocrRawText').inputValue();
 assert.match(recognizedRawText, /Water|Claude/i);
@@ -157,7 +162,12 @@ assert.equal(await page.locator('[data-ocr-field="artist"]').inputValue(), '克�
 await page.locator('[data-ocr-field="title"]').fill('睡莲 · 1906');
 await page.locator('#ocrRawText').fill(`${recognizedRawText}\n人工核对`);
 await page.screenshot({ path: join(SHOTS, 'desktop-23-real-ocr.png'), fullPage: true });
-pass('本地真实OCR、原文编辑与作品字段确认可用');
+await page.locator('#adjustLabelRegion').click();
+await page.locator('#correctionDialog').waitFor({ state: 'visible' });
+await page.waitForFunction(() => !document.querySelector('#applyCorrection').disabled);
+assert.match(await page.locator('#detectionStatus').textContent(), /恢复上次展签区域/);
+await page.locator('#closeCorrection').click();
+pass('展签区域框选、预处理、本地真实OCR与区域恢复可用');
 
 await page.locator('[data-photo-id="A–02-P2"]').click();
 await page.locator('#splitPhotoButton').click();
@@ -398,6 +408,9 @@ await fallbackPage.locator('#batchSummary').filter({ hasText: '1 张照片 → 1
 await fallbackPage.locator('[data-role="subject"]').click();
 await fallbackPage.locator('#containsLabel').check();
 await fallbackPage.locator('#ocrButton').click();
+await fallbackPage.locator('#correctionDialog').waitFor({ state: 'visible' });
+await fallbackPage.waitForFunction(() => !document.querySelector('#applyCorrection').disabled);
+await fallbackPage.locator('#applyCorrection').click();
 await fallbackPage.locator('.ocr-error').waitFor({ state: 'visible', timeout: 120000 });
 assert.match(await fallbackPage.locator('.ocr-error').textContent(), /没有识别到清晰文字/);
 pass('真正无文字图片的OCR空结果不会伪造展签内容');

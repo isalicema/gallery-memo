@@ -1,4 +1,6 @@
-function mainThreadThumbnail(blob, maxDimension) {
+import { applyOcrPreprocess } from './pixel-processing.js';
+
+function mainThreadThumbnail(blob, maxDimension, preprocess) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
     const image = new Image();
@@ -13,6 +15,7 @@ function mainThreadThumbnail(blob, maxDimension) {
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = 'high';
       context.drawImage(image, 0, 0, width, height);
+      if (preprocess) applyOcrPreprocess(context, width, height);
       canvas.toBlob((thumbnail) => {
         URL.revokeObjectURL(url);
         if (thumbnail) resolve({ thumbnail, width, height, source: 'main' });
@@ -27,7 +30,7 @@ function mainThreadThumbnail(blob, maxDimension) {
   });
 }
 
-function workerThumbnail(blob, maxDimension) {
+function workerThumbnail(blob, maxDimension, preprocess) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./image-worker.js', import.meta.url), { type: 'module' });
     const id = crypto.randomUUID();
@@ -46,17 +49,18 @@ function workerThumbnail(blob, maxDimension) {
       worker.terminate();
       reject(new Error(error.message || 'Worker 图片处理失败'));
     };
-    worker.postMessage({ id, blob, maxDimension });
+    worker.postMessage({ id, blob, maxDimension, preprocess });
   });
 }
 
-export async function generateThumbnail(blob, maxDimension = 640) {
+export async function generateThumbnail(blob, maxDimension = 640, options = {}) {
+  const { preprocess = false } = options;
   if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
     try {
-      return await workerThumbnail(blob, maxDimension);
+      return await workerThumbnail(blob, maxDimension, preprocess);
     } catch (error) {
-      return mainThreadThumbnail(blob, maxDimension);
+      return mainThreadThumbnail(blob, maxDimension, preprocess);
     }
   }
-  return mainThreadThumbnail(blob, maxDimension);
+  return mainThreadThumbnail(blob, maxDimension, preprocess);
 }

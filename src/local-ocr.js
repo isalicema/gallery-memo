@@ -3,10 +3,10 @@ import Tesseract from '../node_modules/tesseract.js/dist/tesseract.esm.min.js';
 const { createWorker } = Tesseract;
 import { generateThumbnail } from './image-pipeline.js';
 
-export async function recognizeLabel(photo, language, onProgress) {
-  const response = await fetch(photo.src);
+export async function recognizeLabel(photo, language, onProgress, options = {}) {
+  const response = await fetch(options.source || photo.src);
   if (!response.ok) throw new Error('无法读取展签照片');
-  const input = await generateThumbnail(await response.blob(), 1800);
+  const input = await generateThumbnail(await response.blob(), 1800, { preprocess: options.preprocess !== false });
   const inputUrl = URL.createObjectURL(input.thumbnail);
   let worker;
   try {

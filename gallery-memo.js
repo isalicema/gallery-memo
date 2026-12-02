@@ -581,7 +581,7 @@ function ocrLanguageSelector(group) {
 }
 
 function ocrRawEditor(group) {
-  return `<div class="ocr-raw"><label for="ocrRawText">展签原文</label><textarea id="ocrRawText" rows="5" placeholder="识别原文会显示在这里">${escapeHTML(group.labelText || '')}</textarea><p class="ocr-source">✓ 本地 OCR${Number.isFinite(group.ocrConfidence) ? ` · 置信度 ${Math.round(group.ocrConfidence)}%` : ''} · 原文可修改</p><button class="text-button" id="ocrButton">重新识别</button></div>`;
+  return `<div class="ocr-raw"><label for="ocrRawText">展签原文</label><textarea id="ocrRawText" rows="5" placeholder="识别原文会显示在这里">${escapeHTML(group.labelText || '')}</textarea><p class="ocr-source">✓ 本地 OCR${Number.isFinite(group.ocrConfidence) ? ` · 置信度 ${Math.round(group.ocrConfidence)}%` : ''} · 原文可修改</p><div class="ocr-actions"><button class="text-button" id="ocrButton">重新识别</button><button class="text-button" id="adjustLabelRegion">调整展签区域</button></div></div>`;
 }
 
 function renderInspector() {
@@ -603,7 +603,7 @@ function renderInspector() {
       <p class="ocr-source">${group.ocrDone ? '原文与字段均可人工修正' : '暂无展签 · 当前信息由用户填写'}</p>
     </div>`;
   } else if (photoHasLabel(photo)) {
-    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>识别这张照片中的展签</strong><p>本地 OCR · 照片不会上传<br>首次使用需要下载语言包</p></div></div>${ocrLanguageSelector(group)}${group.ocrError ? `<p class="ocr-error">${escapeHTML(group.ocrError)}</p>` : ''}<button class="button button-small button-outline ocr-button" id="ocrButton">识别展签</button>`;
+    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>识别这张照片中的展签</strong><p>本地 OCR · 照片不会上传<br>首次使用需要下载语言包</p></div></div>${ocrLanguageSelector(group)}${group.ocrError ? `<p class="ocr-error">${escapeHTML(group.ocrError)}</p>` : ''}<button class="button button-small button-outline ocr-button" id="ocrButton">识别展签</button><button class="text-button" id="adjustLabelRegion">调整展签区域</button>`;
   } else {
     ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>展签信息尚未读取</strong><p>选择组内包含展签的照片，提取作者与作品名</p></div></div>`;
   }
@@ -1223,6 +1223,67 @@ async function initializeCorrectionFrames(photo) {
   updateCorrectionPoints();
 }
 
+async function initializeLabelRegion(photo) {
+  const correction = state.correction;
+  if (!correction) return;
+  if (photo.labelPoints) {
+    correction.points = clonePoints(photo.labelPoints);
+    correction.initialFrames = { art: clonePoints(photo.labelPoints), frame: clonePoints(photo.labelPoints) };
+    correction.frames = { art: clonePoints(photo.labelPoints), frame: clonePoints(photo.labelPoints) };
+    $('#detectionStatus').textContent = '已恢复上次展签区域，可继续微调';
+  } else {
+    $('#detectionStatus').textContent = '正在估计展签区域…';
+    const detected = await detectArtworkFrames(correction.sourceImage);
+    correction.points = detected.framePoints;
+    correction.initialFrames = { art: detected.artPoints, frame: detected.framePoints };
+    correction.frames = { art: detected.artPoints, frame: detected.framePoints };
+    $('#detectionStatus').textContent = detected.detection === 'auto'
+      ? '已自动估计展签区域，请框住文字而不是整幅作品'
+      : '未能可靠识别展签，请手动框选文字区域';
+  }
+  if (state.correction !== correction) return;
+  $('#applyCorrection').disabled = false;
+  updateCorrectionPoints();
+}
+
+function openLabelCorrection() {
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  const photo = group?.photos.find((item) => item.id === state.activePhotoId);
+  if (!group || !photo) return;
+  if (!photoHasLabel(photo)) {
+    showToast('请先确认这张照片包含展签');
+    return;
+  }
+  state.correction = {
+    mode: 'label',
+    groupId: group.id,
+    photoId: photo.id,
+    points: clonePoints(photo.labelPoints || defaultCorrectionPoints()),
+    includeFrame: false,
+    frames: null,
+    initialFrames: null,
+  };
+  $('#correctionWorkId').textContent = `LABEL ${group.id}`;
+  $('#correctionTitle').textContent = '框选展签，再识别文字。';
+  $('#correctionPanelTitle').textContent = '展签区域';
+  $('#correctionDescription').textContent = '只处理框内文字，自动灰度与对比度增强，再执行本地 OCR。';
+  $('#frameOption').hidden = true;
+  $('#applyCorrection').innerHTML = '识别此区域 <span>→</span>';
+  $('#processingNote').textContent = '区域预处理与 OCR 均在当前浏览器内完成';
+  $('#detectionStatus').textContent = '正在准备展签区域…';
+  $('#applyCorrection').disabled = true;
+  correctionImage.onload = async () => {
+    if (!state.correction) return;
+    state.correction.sourceImage = correctionImage;
+    fitCorrectionStage();
+    await initializeLabelRegion(photo);
+  };
+  correctionImage.src = photo.src;
+  lockBackground();
+  correctionDialog.showModal();
+  requestAnimationFrame(fitCorrectionStage);
+}
+
 function openCorrection() {
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   const photo = group?.photos.find((item) => item.role === 'subject');
@@ -1232,6 +1293,7 @@ function openCorrection() {
   }
   state.activePhotoId = photo.id;
   state.correction = {
+    mode: 'artwork',
     groupId: group.id,
     photoId: photo.id,
     points: clonePoints(photo.savedPoints || photo.points || defaultCorrectionPoints()),
@@ -1240,6 +1302,11 @@ function openCorrection() {
     initialFrames: null,
   };
   $('#correctionWorkId').textContent = `WORK ${group.id}`;
+  $('#correctionTitle').textContent = '把现场照片，还原成作品。';
+  $('#correctionPanelTitle').textContent = '四点透视校正';
+  $('#correctionDescription').textContent = '保留作品，去掉墙面与拍摄角度。原片不会被修改。';
+  $('#frameOption').hidden = false;
+  $('#applyCorrection').innerHTML = '应用校正 <span>→</span>';
   $('#processingNote').textContent = '自动定位与透视计算均在当前浏览器内完成';
   $('#detectionStatus').textContent = '正在准备作品边界…';
   $('#applyCorrection').disabled = true;
@@ -1253,6 +1320,50 @@ function openCorrection() {
   lockBackground();
   correctionDialog.showModal();
   requestAnimationFrame(fitCorrectionStage);
+}
+
+async function runOcr(group, photo, source = null) {
+  const button = $('#ocrButton');
+  const language = $('#ocrLanguage')?.value || state.ocrLanguage;
+  state.ocrLanguage = language;
+  group.ocrError = null;
+  if (button) {
+    button.disabled = true;
+    button.textContent = '正在预处理展签区域…';
+  }
+  try {
+    const imageSource = source || (photo.labelPoints ? warpPerspective(await loadImage(photo.src), photo.labelPoints) : null);
+    const result = await recognizeLabel(photo, language, (message) => {
+      if (button && message.status === 'recognizing text') button.textContent = `正在识别文字 ${Math.round((message.progress || 0) * 100)}%`;
+    }, { source: imageSource, preprocess: true });
+    group.labelText = result.text;
+    group.ocrConfidence = result.confidence;
+    group.ocrLanguage = language;
+    group.ocrEngine = result.engine;
+    group.ocrPreprocess = 'grayscale-contrast';
+    group.ocrAttempted = true;
+    group.ocrDone = !!result.text;
+    group.ocrError = result.text ? null : '没有识别到清晰文字，可换语言重试或手动填写';
+    renderOrganizer();
+    schedulePersistence();
+    showToast(result.text ? '本地 OCR 已完成，请核对原文与作品字段' : '未识别到文字，请检查展签清晰度或识别语言');
+  } catch (error) {
+    group.ocrDone = false;
+    group.ocrError = `识别失败：${error.message || '语言包或图片处理失败'}，可重试或手动填写`;
+    renderOrganizer();
+    showToast('OCR 未完成，照片仍保留在本地');
+  }
+}
+
+function requestOcr() {
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  const photo = group?.photos.find((item) => item.id === state.activePhotoId);
+  if (!group || !photo) return;
+  if (!photo.labelPoints) {
+    openLabelCorrection();
+    return;
+  }
+  runOcr(group, photo);
 }
 
 function solveLinearSystem(matrix, vector) {
@@ -1356,6 +1467,17 @@ async function applyCorrection() {
   $('#processingNote').textContent = '正在逐像素重建作品…';
   await new Promise((resolve) => setTimeout(resolve, 60));
   try {
+    if (state.correction.mode === 'label') {
+      const group = state.groups.find((item) => item.id === state.correction.groupId);
+      const photo = group.photos.find((item) => item.id === state.correction.photoId);
+      const cropSource = warpPerspective(state.correction.sourceImage, state.correction.points);
+      photo.labelPoints = clonePoints(state.correction.points);
+      correctionDialog.close();
+      renderOrganizer();
+      schedulePersistence();
+      await runOcr(group, photo, cropSource);
+      return;
+    }
     const mode = state.correction.includeFrame ? 'frame' : 'art';
     state.correction.frames[mode] = clonePoints(state.correction.points);
     const correctedSrc = warpPerspective(state.correction.sourceImage, state.correction.points);
@@ -1591,37 +1713,8 @@ inspector.addEventListener('click', async (event) => {
   if (event.target.closest('#addLinkedWorkButton')) addLinkedWork();
   if (event.target.closest('#shareLabelButton')) openShareLabel();
   if (event.target.closest('#splitPhotoButton')) splitActivePhoto();
-  if (event.target.closest('#ocrButton')) {
-    const group = state.groups.find((item) => item.id === state.activeGroupId);
-    const photo = group?.photos.find((item) => item.id === state.activePhotoId);
-    const button = event.target.closest('#ocrButton');
-    if (!group || !photo) return;
-    const language = $('#ocrLanguage')?.value || state.ocrLanguage;
-    state.ocrLanguage = language;
-    group.ocrError = null;
-    button.disabled = true;
-    button.textContent = '正在准备本地语言包…';
-    try {
-      const result = await recognizeLabel(photo, language, (message) => {
-        if (message.status === 'recognizing text') button.textContent = `正在识别文字 ${Math.round((message.progress || 0) * 100)}%`;
-      });
-      group.labelText = result.text;
-      group.ocrConfidence = result.confidence;
-      group.ocrLanguage = language;
-      group.ocrEngine = result.engine;
-      group.ocrAttempted = true;
-      group.ocrDone = !!result.text;
-      group.ocrError = result.text ? null : '没有识别到清晰文字，可换语言重试或手动填写';
-      renderOrganizer();
-      schedulePersistence();
-      showToast(result.text ? '本地 OCR 已完成，请核对原文与作品字段' : '未识别到文字，请检查展签清晰度或识别语言');
-    } catch (error) {
-      group.ocrDone = false;
-      group.ocrError = `识别失败：${error.message || '语言包或图片处理失败'}，可重试或手动填写`;
-      renderOrganizer();
-      showToast('OCR 未完成，照片仍保留在本地');
-    }
-  }
+  if (event.target.closest('#adjustLabelRegion')) openLabelCorrection();
+  if (event.target.closest('#ocrButton')) requestOcr();
 });
 inspector.addEventListener('change', (event) => {
   if (event.target.id === 'ocrLanguage') {

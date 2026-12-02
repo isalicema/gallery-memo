@@ -332,6 +332,7 @@ h1, h2, h3, p { margin-top: 0; }
 .ocr-raw { margin-bottom: 13px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .ocr-raw > label { display: block; margin-bottom: 6px; color: var(--ink-faint); font-size: 8px; }
 .ocr-raw textarea { width: 100%; resize: vertical; padding: 8px; border: 1px solid var(--line); color: var(--ink); background: #f8f6f0; font-family: var(--mono); font-size: 9px; line-height: 1.7; }
+.ocr-actions { display: flex; gap: 13px; }
 .ocr-error { margin: 10px 0; color: var(--accent-dark); font-size: 9px; line-height: 1.6; }
 .ocr-source { margin: 10px 0 0; color: #6c7c6d; font-size: 8px; }
 .organizer-bottom-bar { position: static; margin-top: 18px; padding: 16px 0 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; border-top: 1px solid var(--line); background: transparent; }

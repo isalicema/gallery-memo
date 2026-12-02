@@ -149,7 +149,7 @@
 
   <dialog id="correctionDialog" class="correction-dialog">
     <div class="correction-shell">
-      <header class="correction-header"><div><p class="eyebrow">MANUAL RECTIFICATION</p><h2>把现场照片，还原成作品。</h2></div><button class="icon-button light" id="closeCorrection" aria-label="关闭校正">×</button></header>
+      <header class="correction-header"><div><p class="eyebrow">MANUAL RECTIFICATION</p><h2 id="correctionTitle">把现场照片，还原成作品。</h2></div><button class="icon-button light" id="closeCorrection" aria-label="关闭校正">×</button></header>
       <div class="correction-body">
         <div class="correction-canvas-area">
           <div class="correction-stage" id="correctionStage">
@@ -165,10 +165,10 @@
         </div>
         <aside class="correction-panel">
           <p class="panel-kicker" id="correctionWorkId">WORK A–01</p>
-          <h3>四点透视校正</h3>
-          <p>保留作品，去掉墙面与拍摄角度。原片不会被修改。</p>
+          <h3 id="correctionPanelTitle">四点透视校正</h3>
+          <p id="correctionDescription">保留作品，去掉墙面与拍摄角度。原片不会被修改。</p>
           <div class="correction-order"><span>01</span>左上 <i>→</i> <span>02</span>右上 <i>→</i><span>03</span>右下 <i>→</i><span>04</span>左下</div>
-          <label class="frame-option"><input type="checkbox" id="includeFrame"><span><strong>保留原画框</strong><small>使用含框角点；也可以分别微调两种模式</small></span></label>
+          <label class="frame-option" id="frameOption"><input type="checkbox" id="includeFrame"><span><strong>保留原画框</strong><small>使用含框角点；也可以分别微调两种模式</small></span></label>
           <div class="output-spec"><span>输出</span><strong id="outputSize">—</strong><small>JPEG · 原片另行保留</small></div>
           <p class="detection-status" id="detectionStatus">打开时自动定位作品边界</p>
           <button class="text-button reset-points" id="resetPoints">重置为自动角点 ↺</button>
