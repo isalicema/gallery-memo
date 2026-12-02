@@ -2,6 +2,7 @@ import { loadAppState, saveAppState } from './src/persistence.js';
 import { clonePoints, detectArtworkFrames } from './src/boundary-detection.js';
 import { isImageCandidate, preparePhoto } from './src/photo-import.js';
 import { recognizeLabel } from './src/local-ocr.js';
+import { applyOcrFields } from './src/label-fields.js';
 
 const ASSETS = './assets/';
 const PAGE_SIZE = 100;
@@ -599,7 +600,7 @@ function renderInspector() {
   let ocrContent;
   if (group.ocrDone || !groupHasLabel) {
     ocrContent = `${group.ocrDone ? `${ocrLanguageSelector(group)}${ocrRawEditor(group)}` : ''}<div class="ocr-fields">
-      ${[['title', '作品名'], ['artist', '作者'], ['year', '年代']].map(([field, label]) => `<div class="ocr-field"><label>${label}</label><input data-ocr-field="${field}" value="${escapeHTML(group.metadata[field] || '')}" placeholder="待确认"></div>`).join('')}
+      ${[['title', '作品名'], ['artist', '作者'], ['year', '年代']].map(([field, label]) => `<div class="ocr-field"><label>${label}${group.fieldSources?.[field] === 'ocr' ? '<span class="field-source">自动填入</span>' : ''}</label><input data-ocr-field="${field}" value="${escapeHTML(group.metadata[field] || '')}" placeholder="待确认"></div>`).join('')}
       <p class="ocr-source">${group.ocrDone ? '原文与字段均可人工修正' : '暂无展签 · 当前信息由用户填写'}</p>
     </div>`;
   } else if (photoHasLabel(photo)) {
@@ -903,6 +904,7 @@ function saveWorks() {
       ocrLanguage: group.ocrLanguage || existing?.ocrLanguage,
       ocrEngine: group.ocrEngine || existing?.ocrEngine,
       ocrEdited: group.ocrEdited || existing?.ocrEdited || false,
+      fieldSources: group.fieldSources || existing?.fieldSources || {},
     };
     if (!existing || image !== existing.image) delete nextWork.imageAssetId;
     if (existing) {
@@ -1104,6 +1106,7 @@ async function startReedit(workId, photoId = null) {
     ocrLanguage: work.ocrLanguage,
     ocrEngine: work.ocrEngine,
     ocrEdited: work.ocrEdited || false,
+    fieldSources: work.fieldSources || {},
     corrected: !!work.corrected,
     correctedSrc: work.corrected ? work.image : null,
     correctedAssetId: work.corrected ? work.imageAssetId || null : null,
@@ -1337,6 +1340,7 @@ async function runOcr(group, photo, source = null) {
       if (button && message.status === 'recognizing text') button.textContent = `正在识别文字 ${Math.round((message.progress || 0) * 100)}%`;
     }, { source: imageSource, preprocess: true });
     group.labelText = result.text;
+    applyOcrFields(group, result.text);
     group.ocrConfidence = result.confidence;
     group.ocrLanguage = language;
     group.ocrEngine = result.engine;
@@ -1745,6 +1749,8 @@ inspector.addEventListener('input', (event) => {
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   if (group) {
     group.metadata[event.target.dataset.ocrField] = event.target.value;
+    group.fieldSources = group.fieldSources || {};
+    group.fieldSources[event.target.dataset.ocrField] = 'manual';
     if (event.target.dataset.ocrField === 'artist') group.artistTouched = true;
     schedulePersistence();
   }

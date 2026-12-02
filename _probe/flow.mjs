@@ -149,6 +149,13 @@ await page.locator('#cancelShareLabel').click();
 pass('照片右键菜单可校正、共享展签并禁用不适用操作');
 
 await page.locator('[data-photo-id="A–01-P3"]').click();
+await page.evaluate(async () => {
+  const { state } = await import('./gallery-memo.js');
+  const group = state.groups.find((item) => item.id === 'A–01');
+  Object.assign(group.metadata, { title: '', artist: '', artistEn: '', year: '', medium: '', originalTitle: '' });
+  group.artistTouched = false;
+  group.fieldSources = {};
+});
 await page.locator('#ocrButton').click();
 await page.locator('#correctionDialog').waitFor({ state: 'visible' });
 await page.waitForFunction(() => !document.querySelector('#applyCorrection').disabled);
@@ -158,7 +165,11 @@ await page.locator('#applyCorrection').click();
 await page.locator('#ocrRawText').waitFor({ state: 'visible', timeout: 120000 });
 const recognizedRawText = await page.locator('#ocrRawText').inputValue();
 assert.match(recognizedRawText, /Water|Claude/i);
-assert.equal(await page.locator('[data-ocr-field="artist"]').inputValue(), '克劳德·莫奈');
+assert.equal(await page.locator('[data-ocr-field="artist"]').inputValue(), 'Claude Monet');
+assert.equal(await page.locator('[data-ocr-field="title"]').inputValue(), 'Water Lilies');
+assert.equal(await page.locator('[data-ocr-field="year"]').inputValue(), '1906');
+assert.equal(await page.locator('.field-source').count(), 3);
+await page.locator('[data-ocr-field="artist"]').fill('克劳德·莫奈');
 await page.locator('[data-ocr-field="title"]').fill('睡莲 · 1906');
 await page.locator('#ocrRawText').fill(`${recognizedRawText}\n人工核对`);
 await page.screenshot({ path: join(SHOTS, 'desktop-23-real-ocr.png'), fullPage: true });
