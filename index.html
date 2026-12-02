@@ -137,6 +137,16 @@
     </div>
   </dialog>
 
+  <dialog id="shareLabelDialog" class="share-label-dialog">
+    <div class="share-label-shell">
+      <header class="share-label-header"><div><p class="eyebrow">SHARED LABEL</p><h2>让同一张展签跟随多件作品。</h2></div><button class="icon-button" id="cancelShareLabel" aria-label="关闭共享展签">×</button></header>
+      <p class="share-label-intro">各作品引用同一张原始展签，不重复保存图片。已有展签不会被替换。</p>
+      <div class="share-label-targets" id="shareLabelTargetList"></div>
+      <label class="share-metadata-option"><input type="checkbox" id="shareLabelMetadata" checked><span><strong>同步当前作者、年代与材料</strong><small>作品名与各作品的其他字段保持独立</small></span></label>
+      <footer class="share-label-footer"><span id="shareLabelCount">尚未选择作品</span><button class="button button-primary" id="confirmShareLabel" disabled>确认共享 <span>→</span></button></footer>
+    </div>
+  </dialog>
+
   <dialog id="correctionDialog" class="correction-dialog">
     <div class="correction-shell">
       <header class="correction-header"><div><p class="eyebrow">MANUAL RECTIFICATION</p><h2>把现场照片，还原成作品。</h2></div><button class="icon-button light" id="closeCorrection" aria-label="关闭校正">×</button></header>

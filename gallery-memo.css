@@ -373,6 +373,22 @@ dialog::backdrop { background: rgba(15,23,19,.76); backdrop-filter: blur(7px); }
 .evidence-viewer-footer p { margin: 0; color: #8d9b92; font-size: 9px; }
 .evidence-viewer-footer > div { display: flex; gap: 9px; }
 .evidence-viewer-footer .button-quiet { color: #eeeae0; border-color: #536159; }
+.share-label-dialog { width: min(520px, calc(100vw - 32px)); max-width: 520px; padding: 0; border: 0; color: var(--ink); background: var(--paper); }
+.share-label-shell { max-height: min(720px, calc(100vh - 48px)); display: flex; flex-direction: column; }
+.share-label-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 23px 24px 18px; border-bottom: 1px solid var(--line); }
+.share-label-header h2 { margin: 0; font-family: var(--serif); font-size: 25px; font-weight: 400; line-height: 1.3; }
+.share-label-intro { margin: 0; padding: 17px 24px 5px; color: var(--ink-soft); font-size: 10px; line-height: 1.8; }
+.share-label-targets { min-height: 0; padding: 10px 24px; overflow-y: auto; }
+.share-target { display: flex; align-items: center; gap: 11px; padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.share-target input { accent-color: var(--accent); }
+.share-target strong { display: block; font-size: 11px; font-weight: 500; }
+.share-target small { display: block; margin-top: 4px; color: var(--ink-faint); font-size: 8px; }
+.share-metadata-option { margin: 8px 24px 18px; padding: 12px; display: flex; gap: 9px; border: 1px solid var(--line); cursor: pointer; }
+.share-metadata-option input { accent-color: var(--accent); }
+.share-metadata-option strong { display: block; font-size: 10px; font-weight: 500; }
+.share-metadata-option small { display: block; margin-top: 4px; color: var(--ink-faint); font-size: 8px; }
+.share-label-footer { padding: 15px 24px; display: flex; align-items: center; justify-content: space-between; gap: 15px; border-top: 1px solid var(--line); }
+.share-label-footer > span { color: var(--ink-faint); font-size: 9px; }
 .process-record { display: grid; gap: 0; }
 .process-step { position: relative; padding: 0 0 23px 23px; border-left: 1px solid var(--line); }
 .process-step::before { content: ""; position: absolute; left: -4px; top: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }

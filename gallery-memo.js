@@ -44,6 +44,8 @@ const state = {
   correction: null,
   inspectorPreview: 'original',
   saveReview: false,
+  shareLabelSource: null,
+  shareLabelTargets: new Set(),
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -54,6 +56,7 @@ const groupsList = $('#groupsList');
 const inspector = $('#inspector');
 const detailDialog = $('#detailDialog');
 const evidenceDialog = $('#evidenceDialog');
+const shareLabelDialog = $('#shareLabelDialog');
 const correctionDialog = $('#correctionDialog');
 const correctionStage = $('#correctionStage');
 const correctionImage = $('#correctionImage');
@@ -503,7 +506,7 @@ function renderOrganizer() {
             <span class="group-id">${group.id}</span>
             <span class="group-time">${group.photos[0]?.time || '—'} — ${group.photos.at(-1)?.time || '—'}</span>
             ${group.corrected ? '<span class="corrected-flag">已校正</span>' : ''}
-            ${group.photos.some((photo) => photo.sharedSource) ? '<span class="shared-flag">同图复用</span>' : ''}
+            ${group.photos.some((photo) => photo.sharedLabel) ? '<span class="shared-flag">共享展签</span>' : group.photos.some((photo) => photo.sharedSource) ? '<span class="shared-flag">同图复用</span>' : ''}
             <span class="group-status ${status.complete ? '' : 'incomplete'}">${group.photos.length} 张 · ${status.text}</span>
           </button>
         </div>
@@ -580,7 +583,7 @@ function renderInspector() {
       <span class="field-label">主要用途</span>
       <div class="role-switch">${['subject', 'context', 'label', 'extra'].map((role) => `<button data-role="${role}" class="${photo.role === role ? 'is-active' : ''}">${ROLE_LABELS[role].replace('作品', '').replace('现场', '')}</button>`).join('')}</div>
       <label class="label-presence"><input type="checkbox" id="containsLabel" ${photoHasLabel(photo) ? 'checked' : ''}><span><strong>这张照片包含展签</strong><small>不改变主要用途，可直接用于 OCR</small></span></label>
-      <div class="photo-actions"><span class="field-label" style="margin:0">${photo.time}</span><span class="photo-action-links"><button class="text-button" id="addLinkedWorkButton">一图多作</button>${group.photos.length > 1 ? '<button class="text-button" id="splitPhotoButton">拆为独立作品</button>' : ''}</span></div>
+      <div class="photo-actions"><span class="field-label" style="margin:0">${photo.time}</span><span class="photo-action-links"><button class="text-button" id="addLinkedWorkButton">一图多作</button>${photoHasLabel(photo) ? '<button class="text-button" id="shareLabelButton">共享展签</button>' : ''}${group.photos.length > 1 ? '<button class="text-button" id="splitPhotoButton">拆为独立作品</button>' : ''}</span></div>
     </div>
     <div class="ocr-block">${ocrContent}</div>`;
 }
@@ -917,6 +920,70 @@ function openEvidence(photoId) {
   renderEvidenceViewer();
   lockBackground();
   evidenceDialog.showModal();
+}
+
+function renderShareLabelTargets() {
+  const source = state.shareLabelSource;
+  if (!source) return;
+  const targets = state.groups.filter((group) => group.id !== source.groupId);
+  $('#shareLabelTargetList').innerHTML = targets.length ? targets.map((group) => `
+    <label class="share-target"><input type="checkbox" data-share-target="${group.id}" ${state.shareLabelTargets.has(group.id) ? 'checked' : ''}><span><strong>${group.id} · ${escapeHTML(group.metadata.title || '未命名作品')}</strong><small>${group.photos.length} 张照片 · ${groupStatus(group).text}</small></span></label>`).join('') : '<p class="group-empty">当前没有其他作品分组</p>';
+  $('#shareLabelCount').textContent = state.shareLabelTargets.size ? `将跟随 ${state.shareLabelTargets.size} 件作品` : '尚未选择作品';
+  $('#confirmShareLabel').disabled = state.shareLabelTargets.size === 0;
+}
+
+function openShareLabel() {
+  const group = state.groups.find((item) => item.id === state.activeGroupId);
+  const photo = group?.photos.find((item) => item.id === state.activePhotoId);
+  if (!group || !photo || !photoHasLabel(photo)) return;
+  state.shareLabelSource = { groupId: group.id, photoId: photo.id };
+  state.shareLabelTargets.clear();
+  renderShareLabelTargets();
+  lockBackground();
+  shareLabelDialog.showModal();
+}
+
+function shareLabelWithTargets() {
+  const source = state.shareLabelSource;
+  const sourceGroup = state.groups.find((group) => group.id === source?.groupId);
+  const sourcePhoto = sourceGroup?.photos.find((photo) => photo.id === source?.photoId);
+  if (!sourceGroup || !sourcePhoto || !state.shareLabelTargets.size) return;
+  const sourcePhotoId = sourcePhoto.sourcePhotoId || sourcePhoto.id;
+  const syncMetadata = $('#shareLabelMetadata').checked;
+  let sharedCount = 0;
+  state.groups.forEach((group) => {
+    if (!state.shareLabelTargets.has(group.id)) return;
+    const alreadyShared = group.photos.some((photo) => photo.role === 'label' && (photo.sourcePhotoId || photo.id) === sourcePhotoId);
+    if (alreadyShared) return;
+    const linked = structuredClone(sourcePhoto);
+    const linkCount = state.groups.flatMap((item) => item.photos).filter((photo) => photo.sharedLabel && (photo.sourcePhotoId || photo.id) === sourcePhotoId).length + 1;
+    linked.id = `${sourcePhotoId}-L${linkCount}`;
+    linked.sourcePhotoId = sourcePhotoId;
+    linked.labelSourceId = sourcePhotoId;
+    linked.sharedSource = true;
+    linked.sharedLabel = true;
+    linked.role = 'label';
+    linked.hasLabel = true;
+    linked.points = null;
+    linked.framePoints = null;
+    linked.includeFrame = false;
+    delete linked.savedPoints;
+    delete linked.correctionFrames;
+    delete linked.autoFrames;
+    group.photos.push(linked);
+    if (syncMetadata) {
+      ['artist', 'artistEn', 'year', 'medium'].forEach((field) => {
+        if (sourceGroup.metadata[field]) group.metadata[field] = sourceGroup.metadata[field];
+      });
+    }
+    group.ocrDone = group.ocrDone || sourceGroup.ocrDone;
+    sharedCount += 1;
+  });
+  shareLabelDialog.close();
+  state.saveReview = false;
+  renderOrganizer();
+  schedulePersistence();
+  showToast(`同一张展签已跟随 ${sharedCount} 件作品，原始文件仍只保存一份`);
 }
 
 async function startReedit(workId, photoId = null) {
@@ -1380,6 +1447,7 @@ inspector.addEventListener('click', async (event) => {
     renderInspector();
   }
   if (event.target.closest('#addLinkedWorkButton')) addLinkedWork();
+  if (event.target.closest('#shareLabelButton')) openShareLabel();
   if (event.target.closest('#splitPhotoButton')) splitActivePhoto();
   if (event.target.closest('#ocrButton')) {
     const group = state.groups.find((item) => item.id === state.activeGroupId);
@@ -1415,6 +1483,7 @@ inspector.addEventListener('input', (event) => {
 
 detailDialog.addEventListener('close', unlockBackground);
 evidenceDialog.addEventListener('close', unlockBackground);
+shareLabelDialog.addEventListener('close', unlockBackground);
 correctionDialog.addEventListener('close', unlockBackground);
 correctionDialog.addEventListener('close', hideCorrectionLoupe);
 detailDialog.addEventListener('click', async (event) => {
@@ -1458,6 +1527,15 @@ $('#reeditEvidenceButton').addEventListener('click', async () => {
   detailDialog.close();
   await startReedit(workId, photoId);
 });
+$('#shareLabelTargetList').addEventListener('change', (event) => {
+  const target = event.target.closest('[data-share-target]');
+  if (!target) return;
+  if (target.checked) state.shareLabelTargets.add(target.dataset.shareTarget);
+  else state.shareLabelTargets.delete(target.dataset.shareTarget);
+  renderShareLabelTargets();
+});
+$('#confirmShareLabel').addEventListener('click', shareLabelWithTargets);
+$('#cancelShareLabel').addEventListener('click', () => shareLabelDialog.close());
 $('#closeCorrection').addEventListener('click', () => correctionDialog.close());
 $('#includeFrame').addEventListener('change', (event) => {
   if (!state.correction?.frames) return;

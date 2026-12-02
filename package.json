@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "python3 -m http.server 4174",
+    "dev": "node server.mjs",
     "probe": "node _probe/flow.mjs",
     "test": "npm run probe"
   },
