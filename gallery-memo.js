@@ -80,6 +80,15 @@ function escapeHTML(value = '') {
   return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[char]);
 }
 
+function knownAuthor(value) {
+  return typeof value === 'string' && value.trim() && !['Unknown artist', '作者待确认'].includes(value.trim());
+}
+
+function displayArtist(work) {
+  const names = [work.artist, work.artistEn].filter(knownAuthor).map((name) => name.trim());
+  return [...new Set(names)].join(' · ') || '作者待确认';
+}
+
 function showToast(message) {
   const toast = $('#toast');
   toast.textContent = message;
@@ -376,7 +385,7 @@ function artworkCard(work, index) {
       </div>
       <div class="artwork-meta">
         <h2 class="artwork-title">${escapeHTML(work.title)}</h2>
-        <p class="artwork-artist">${escapeHTML(work.artist)} · ${escapeHTML(work.artistEn)}</p>
+        <p class="artwork-artist">${escapeHTML(displayArtist(work))}</p>
         <span class="artwork-year">${escapeHTML(work.year)}</span>
       </div>
     </button>
@@ -874,8 +883,10 @@ function saveWorks() {
       ...existing,
       ...group.metadata,
       title: group.metadata.title || existing?.title || `未命名作品 ${index + 1}`,
-      artist: group.metadata.artist || existing?.artist || '作者待确认',
-      artistEn: group.metadata.artistEn || existing?.artistEn || 'Unknown artist',
+      artist: [group.metadata.artist, existing?.artist, group.metadata.artistEn, existing?.artistEn].find(knownAuthor) || '作者待确认',
+      artistEn: group.artistTouched
+        ? [group.metadata.artist, existing?.artist, group.metadata.artistEn, existing?.artistEn].find(knownAuthor) || '作者待确认'
+        : [group.metadata.artistEn, existing?.artistEn, group.metadata.artist, existing?.artist].find(knownAuthor) || '作者待确认',
       year: group.metadata.year || existing?.year || '年代未知',
       image,
       thumbnail: group.corrected ? null : subject.thumbnailSrc || existing?.thumbnail || null,
@@ -941,7 +952,7 @@ function renderDetail() {
   } else {
     tabContent = `<dl class="metadata-list">
       <div><dt>原始题名</dt><dd>${escapeHTML(work.originalTitle || '—')}</dd></div>
-      <div><dt>艺术家</dt><dd>${escapeHTML(work.artistEn || work.artist)}</dd></div>
+      <div><dt>艺术家</dt><dd>${escapeHTML(displayArtist(work))}</dd></div>
       <div><dt>创作年代</dt><dd>${escapeHTML(work.year)}</dd></div>
       <div><dt>媒介</dt><dd>${escapeHTML(work.medium || '待确认')}</dd></div>
       ${work.labelText ? `<div><dt>展签原文</dt><dd style="white-space:pre-wrap">${escapeHTML(work.labelText)}</dd></div>` : ''}
@@ -957,7 +968,7 @@ function renderDetail() {
         <aside class="detail-info">
           <p class="eyebrow">${work.id} · THE ARTWORK</p>
           <h2>${escapeHTML(work.title)}</h2>
-          <p class="detail-artist">${escapeHTML(work.artist)}</p>
+          <p class="detail-artist">${escapeHTML(displayArtist(work))}</p>
           <div class="detail-tabs">${[['work', '作品信息'], ['evidence', '现场证据'], ['record', '处理记录']].map(([tab, label]) => `<button data-detail-tab="${tab}" class="${state.detailTab === tab ? 'is-active' : ''}">${label}</button>`).join('')}</div>
           ${tabContent}
           <div class="detail-actions"><button class="button button-primary detail-primary-action" data-zen>全屏欣赏</button>${work.evidence?.some((photo) => photo.role === 'subject') ? '<button class="button button-quiet detail-edit-action" data-reedit-work>重新整理 / 校正</button>' : ''}<button class="detail-return-action" data-detail-close>← 返回作品库</button></div>
@@ -1079,8 +1090,8 @@ async function startReedit(workId, photoId = null) {
     metadata: {
       title: work.title,
       originalTitle: work.originalTitle,
-      artist: work.artist,
-      artistEn: work.artistEn,
+      artist: knownAuthor(work.artist) ? work.artist : '',
+      artistEn: knownAuthor(work.artistEn) ? work.artistEn : '',
       year: work.year,
       medium: work.medium,
     },
@@ -1637,6 +1648,7 @@ inspector.addEventListener('input', (event) => {
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   if (group) {
     group.metadata[event.target.dataset.ocrField] = event.target.value;
+    if (event.target.dataset.ocrField === 'artist') group.artistTouched = true;
     schedulePersistence();
   }
 });

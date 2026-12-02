@@ -404,6 +404,26 @@ assert.match(await fallbackPage.locator('.ocr-error').textContent(), /没有识�
 pass('真正无文字图片的OCR空结果不会伪造展签内容');
 await closePage(fallbackPage);
 
+const authorPage = await makePage({ width: 1280, height: 900 });
+await authorPage.locator('.library-header [data-action="organizer"]').click();
+await authorPage.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });
+await authorPage.locator('#fileInput').setInputFiles(fileURLToPath(new URL('../assets/the-bedroom.jpg', import.meta.url)));
+await authorPage.locator('#batchSummary').filter({ hasText: '1 张照片 → 1 件作品' }).waitFor({ timeout: 60000 });
+await authorPage.locator('[data-role="subject"]').click();
+await authorPage.locator('[data-ocr-field="artist"]').fill('Igor Ulangin');
+await authorPage.locator('#saveWorksButton').click();
+await authorPage.locator('#confirmSaveWorksButton').click();
+await authorPage.locator('#libraryView').waitFor({ state: 'visible' });
+const authorCardText = await authorPage.locator('[data-work-id="W-007"]').textContent();
+assert.match(authorCardText, /Igor Ulangin/);
+assert.doesNotMatch(authorCardText, /Unknown artist/);
+await authorPage.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
+await authorPage.reload({ waitUntil: 'networkidle' });
+assert.match(await authorPage.locator('[data-work-id="W-007"]').textContent(), /Igor Ulangin/);
+assert.doesNotMatch(await authorPage.locator('[data-work-id="W-007"]').textContent(), /Unknown artist/);
+pass('手写作者入库、占位符清理与刷新恢复可用');
+await closePage(authorPage);
+
 const exifPage = await makePage({ width: 1440, height: 1000 });
 await exifPage.locator('.library-header [data-action="organizer"]').click();
 await exifPage.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });
