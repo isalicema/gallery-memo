@@ -13,6 +13,7 @@ export async function recognizeLabel(photo, language, onProgress) {
     worker = await createWorker(language.split('+'), 1, {
       workerPath: '/node_modules/tesseract.js/dist/worker.min.js',
       corePath: '/node_modules/tesseract.js-core',
+      langPath: '/ocr-data',
       logger: (message) => onProgress?.(message),
     });
     const result = await worker.recognize(inputUrl);

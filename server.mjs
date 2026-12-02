@@ -28,7 +28,14 @@ const server = createServer(async (request, response) => {
   }
   try {
     const pathname = decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname);
-    let filePath = resolve(root, `.${pathname}`);
+    let filePath;
+    const ocrDataMatch = pathname.match(/^\/ocr-data\/([a-z_]+)\.traineddata\.gz$/);
+    if (ocrDataMatch) {
+      const language = ocrDataMatch[1];
+      filePath = resolve(root, `node_modules/@tesseract.js-data/${language}/4.0.0_best_int/${language}.traineddata.gz`);
+    } else {
+      filePath = resolve(root, `.${pathname}`);
+    }
     if (filePath !== root && !filePath.startsWith(`${root}/`)) {
       response.writeHead(403, { Connection: 'close' });
       response.end('Forbidden');

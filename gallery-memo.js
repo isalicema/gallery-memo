@@ -762,7 +762,9 @@ async function handleFiles(files) {
   const preparedPhotos = [];
   const failures = [];
   const uploadButton = $('#uploadButton');
+  const importStepButton = $('#importStepButton');
   uploadButton.disabled = true;
+  importStepButton.disabled = true;
   try {
     for (let index = 0; index < images.length; index += 1) {
       uploadButton.textContent = `正在读取 ${index + 1} / ${images.length}`;
@@ -815,6 +817,7 @@ async function handleFiles(files) {
     showToast(details);
   } finally {
     uploadButton.disabled = false;
+    importStepButton.disabled = false;
     uploadButton.textContent = '导入照片';
     $('#fileInput').value = '';
   }
@@ -1439,6 +1442,7 @@ $('#cancelSaveWorks').addEventListener('click', () => {
 });
 $('#confirmSaveWorksButton').addEventListener('click', saveWorks);
 $('#uploadButton').addEventListener('click', () => $('#fileInput').click());
+$('#importStepButton').addEventListener('click', () => $('#fileInput').click());
 $('#fileInput').addEventListener('change', (event) => handleFiles(event.target.files));
 $('#clearPhotoSelection').addEventListener('click', () => {
   state.selectedPhotos.clear();
