@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { makeImportFixtures } from './fixtures.mjs';
+import { probePersistenceRecovery } from './persistence-recovery.mjs';
+import { probeStorageMaintenance } from './storage-maintenance.mjs';
 
 const SHOTS = fileURLToPath(new URL('../shots/', import.meta.url));
 const BASE = process.argv[2] || 'http://127.0.0.1:4174';
@@ -998,6 +1000,9 @@ assert.ok(await visualPage.evaluate(() => document.documentElement.scrollWidth <
 await visualPage.screenshot({ path: join(SHOTS, 'mobile-09-visual-suggestions.png'), fullPage: true });
 pass('视觉建议与统计刷新后恢复，390px 无横向溢出');
 await closePage(visualPage);
+
+await probePersistenceRecovery({ browser, base: BASE, watch, pass });
+await probeStorageMaintenance({ browser, base: BASE, watch, pass });
 
 assert.deepEqual(errors, []);
 pass('全流程无浏览器脚本错误');

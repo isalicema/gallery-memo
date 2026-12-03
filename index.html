@@ -42,7 +42,7 @@
           <div class="collection-identity"><span class="collection-number">01</span><div><strong>欧洲绘画 · 演示收藏</strong><small>2026.11.18 — 2026.11.21</small></div></div>
           <div class="collection-stat"><strong id="collectionWorks">6</strong><span>件作品</span></div>
           <div class="collection-stat"><strong>14</strong><span>张现场照片</span></div>
-          <div class="collection-actions"><button class="text-button" id="importBackupButton">恢复备份</button><button class="text-button" id="exportButton">完整备份 <span>↗</span></button><input id="backupInput" type="file" accept=".zip,application/zip" hidden></div>
+          <div class="collection-actions"><button class="text-button" id="storageButton">本地存储</button><button class="text-button" id="importBackupButton">恢复备份</button><button class="text-button" id="exportButton">完整备份 <span>↗</span></button><input id="backupInput" type="file" accept=".zip,application/zip" hidden></div>
         </div>
 
         <div class="library-toolbar reveal delay-2">
@@ -200,6 +200,18 @@
       <p class="backup-error" id="backupError" role="alert" hidden></p>
       <footer class="backup-footer"><span>ZIP · 格式版本 1 · 本地处理</span><div><button class="button button-small button-quiet" id="cancelBackup">取消</button><button class="button button-small button-primary" id="confirmBackup" hidden>清空并恢复 <span>→</span></button></div></footer>
     </div>
+  </dialog>
+
+  <dialog id="storageDialog" class="backup-dialog" aria-labelledby="storageTitle">
+    <header class="backup-header"><h2 id="storageTitle">本地存储</h2><button class="icon-button" id="closeStorage" aria-label="关闭本地存储">×</button></header>
+    <dl class="backup-stats storage-stats">
+      <div><dt>已用</dt><dd id="storageUsed">—</dd></div>
+      <div><dt>配额</dt><dd id="storageQuota">—</dd></div>
+      <div><dt>剩余</dt><dd id="storageAvailable">—</dd></div>
+    </dl>
+    <p class="storage-quota-note" id="storageQuotaNote" role="status"></p>
+    <p class="backup-description" id="storageResult" role="status"></p>
+    <footer class="backup-footer storage-footer"><div><button class="button button-small button-quiet" id="scanStorage">检查可回收图片</button><button class="button button-small button-primary" id="reclaimStorage" hidden>回收图片</button></div></footer>
   </dialog>
 
   <div class="photo-context-menu" id="photoContextMenu" role="menu" aria-label="照片快捷操作" hidden>

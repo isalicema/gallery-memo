@@ -1,116 +1,113 @@
-import { readSnapshot, writeSnapshot } from './database.js';
+import { forgetPendingAssets, listPendingAssets, markPendingAssets, readSnapshot, writeSnapshot } from './database.js';
 import { AssetStore } from './asset-store.js';
 
 const assetStore = new AssetStore();
+export const WRITE_LOCK = 'gallery-memo:write-library';
+const PHOTO_SOURCES = [
+  ['originalSrc', 'originalAssetId'],
+  ['src', 'assetId'],
+  ['thumbnailSrc', 'thumbnailAssetId'],
+];
+const WORK_SOURCES = [
+  ['image', 'imageAssetId'],
+  ['thumbnail', 'thumbnailAssetId'],
+  ['tonalBaseSrc', 'tonalBaseAssetId'],
+];
+const GROUP_SOURCES = [
+  ['correctedSrc', 'correctedAssetId'],
+  ['tonalBaseSrc', 'tonalBaseAssetId'],
+];
 const sourceAssets = new Map();
 let writeQueue = Promise.resolve();
 
-function isLocalSource(source) {
-  return typeof source === 'string' && (source.startsWith('data:') || source.startsWith('blob:'));
-}
-
-async function persistSource(entity, sourceKey, assetKey) {
-  const source = entity[sourceKey];
-  if (!isLocalSource(source)) return;
-  if (sourceAssets.has(source)) {
-    entity[assetKey] = sourceAssets.get(source);
-    return;
+function visitSources(snapshot, visit) {
+  function visitEntity(entity, fields) {
+    for (const [sourceKey, assetKey] of fields) visit(entity, sourceKey, assetKey);
   }
-  if (entity[assetKey]) {
-    sourceAssets.set(source, entity[assetKey]);
-    return;
+  for (const work of snapshot.works) {
+    visitEntity(work, WORK_SOURCES);
+    for (const photo of work.evidence || []) visitEntity(photo, PHOTO_SOURCES);
   }
-  const assetId = crypto.randomUUID();
-  const response = await fetch(source);
-  if (!response.ok) throw new Error(`无法读取图片：${response.status}`);
-  const blob = await response.blob();
-  await assetStore.write(assetId, blob);
-  entity[assetKey] = assetId;
-  sourceAssets.set(source, assetId);
+  for (const group of snapshot.groups) {
+    visitEntity(group, GROUP_SOURCES);
+    for (const photo of group.photos) visitEntity(photo, PHOTO_SOURCES);
+  }
 }
 
-function withoutLocalSource(entity, sourceKey) {
-  const clone = { ...entity };
-  if (isLocalSource(clone[sourceKey])) delete clone[sourceKey];
-  return clone;
+function rememberSources(sources) {
+  for (const [source, id] of sources) sourceAssets.set(source, id);
 }
 
-async function serializePhoto(photo) {
-  await persistSource(photo, 'originalSrc', 'originalAssetId');
-  await persistSource(photo, 'src', 'assetId');
-  await persistSource(photo, 'thumbnailSrc', 'thumbnailAssetId');
-  return withoutLocalSource(withoutLocalSource(withoutLocalSource(photo, 'originalSrc'), 'src'), 'thumbnailSrc');
+export function forgetAssetSources(ids) {
+  for (const [source, id] of sourceAssets) {
+    if (ids.has(id)) sourceAssets.delete(source);
+  }
 }
 
-async function serializeWork(work) {
-  await persistSource(work, 'image', 'imageAssetId');
-  await persistSource(work, 'thumbnail', 'thumbnailAssetId');
-  await persistSource(work, 'tonalBaseSrc', 'tonalBaseAssetId');
-  const clone = withoutLocalSource(withoutLocalSource(withoutLocalSource(work, 'image'), 'thumbnail'), 'tonalBaseSrc');
-  clone.evidence = work.evidence ? await Promise.all(work.evidence.map(serializePhoto)) : [];
-  return clone;
+async function hydrateSnapshot(snapshot, sources) {
+  const bindings = [];
+  const reads = new Map();
+  visitSources(snapshot, (entity, sourceKey, assetKey) => {
+    const id = entity[assetKey];
+    if (!id) return;
+    if (!reads.has(id)) reads.set(id, assetStore.read(id));
+    bindings.push({ entity, sourceKey, id });
+  });
+  const urls = new Map();
+  const blobs = await Promise.all(reads.values());
+  let index = 0;
+  for (const id of reads.keys()) {
+    const url = URL.createObjectURL(blobs[index++]);
+    urls.set(id, url);
+    sources.set(url, id);
+  }
+  for (const { entity, sourceKey, id } of bindings) entity[sourceKey] = urls.get(id);
+  return snapshot;
 }
 
-async function serializeGroup(group) {
-  await persistSource(group, 'correctedSrc', 'correctedAssetId');
-  await persistSource(group, 'tonalBaseSrc', 'tonalBaseAssetId');
-  const clone = withoutLocalSource(withoutLocalSource(group, 'correctedSrc'), 'tonalBaseSrc');
-  clone.photos = await Promise.all(group.photos.map(serializePhoto));
-  return clone;
+async function discardPendingAssets(ids) {
+  const removed = [];
+  for (const id of ids) {
+    try {
+      await assetStore.delete(id);
+      removed.push(id);
+    } catch (error) {
+      // Keep the record so a later launch can retry a deletion.
+      console.warn('暂未清理本次未提交的图片', error);
+    }
+  }
+  await forgetPendingAssets(removed);
 }
 
-async function hydrateSource(entity, sourceKey, assetKey) {
-  const assetId = entity[assetKey];
-  if (!assetId) return entity;
-  const blob = await assetStore.read(assetId);
-  const source = URL.createObjectURL(blob);
-  entity[sourceKey] = source;
-  sourceAssets.set(source, assetId);
-  return entity;
+async function recoverPendingWrites() {
+  // A tab without Web Locks cannot distinguish an abandoned write from another tab's live write.
+  if (!navigator.locks) return false;
+  return navigator.locks.request(WRITE_LOCK, { ifAvailable: true }, async (lock) => {
+    if (!lock) return false;
+    const ids = await listPendingAssets();
+    await discardPendingAssets(ids).catch((error) => console.warn('暂未清理本次未提交的图片', error));
+    return ids.length > 0;
+  });
 }
 
-async function hydratePhoto(photo) {
-  await hydrateSource(photo, 'originalSrc', 'originalAssetId');
-  await hydrateSource(photo, 'src', 'assetId');
-  await hydrateSource(photo, 'thumbnailSrc', 'thumbnailAssetId');
-  return photo;
-}
-
-async function hydrateWork(work) {
-  await hydrateSource(work, 'image', 'imageAssetId');
-  if (work.thumbnailAssetId) await hydrateSource(work, 'thumbnail', 'thumbnailAssetId');
-  if (work.tonalBaseAssetId) await hydrateSource(work, 'tonalBaseSrc', 'tonalBaseAssetId');
-  work.evidence = await Promise.all((work.evidence || []).map(hydratePhoto));
-  return work;
-}
-
-async function hydrateGroup(group) {
-  if (group.correctedAssetId) await hydrateSource(group, 'correctedSrc', 'correctedAssetId');
-  if (group.tonalBaseAssetId) await hydrateSource(group, 'tonalBaseSrc', 'tonalBaseAssetId');
-  group.photos = await Promise.all(group.photos.map(hydratePhoto));
-  return group;
-}
-
-export async function hydrateAppState(snapshot) {
-  return {
-    works: await Promise.all(snapshot.works.map(hydrateWork)),
-    groups: await Promise.all(snapshot.groups.map(hydrateGroup)),
-    meta: snapshot.meta,
-  };
-}
-
-export async function loadAppState() {
+export async function loadAppState({ onInterruptedWrite } = {}) {
+  const interrupted = await recoverPendingWrites();
   const snapshot = await readSnapshot();
-  if (!snapshot.works.length && !snapshot.groups.length && !snapshot.meta) return null;
-  return hydrateAppState(snapshot);
+  if (!snapshot.works.length && !snapshot.groups.length && !snapshot.meta) {
+    if (interrupted) onInterruptedWrite?.();
+    return null;
+  }
+  const sources = new Map();
+  const state = await hydrateSnapshot(snapshot, sources);
+  rememberSources(sources);
+  if (interrupted) onInterruptedWrite?.();
+  return state;
 }
 
-export async function serializeAppState(state) {
-  const works = await Promise.all(state.works.map(serializeWork));
-  const groups = await Promise.all(state.groups.map(serializeGroup));
-  return {
-    works,
-    groups,
+function copyAppState(state) {
+  return structuredClone({
+    works: state.works,
+    groups: state.groups,
     meta: {
       activeGroupId: state.activeGroupId,
       activePhotoId: state.activePhotoId,
@@ -124,19 +121,86 @@ export async function serializeAppState(state) {
       visualAnalyzedAt: state.visualAnalyzedAt,
       savedAt: new Date().toISOString(),
     },
-  };
+  });
 }
 
-function saveNow(state) {
-  return serializeAppState(state).then(writeSnapshot);
+export function snapshotAppState(state) {
+  const snapshot = copyAppState(state);
+  visitSources(snapshot, (entity, sourceKey, assetKey) => {
+    const knownId = sourceAssets.get(entity[sourceKey]);
+    if (knownId) entity[assetKey] = knownId;
+  });
+  return snapshot;
+}
+
+function prepareSave(snapshot) {
+  const assets = new Map();
+  const sources = new Map();
+  visitSources(snapshot, (entity, sourceKey, assetKey) => {
+    const source = entity[sourceKey];
+    if (typeof source !== 'string' || (!source.startsWith('blob:') && !source.startsWith('data:'))) return;
+    let id = sourceAssets.get(source) || sources.get(source) || entity[assetKey];
+    if (!id) {
+      id = crypto.randomUUID();
+      assets.set(id, async () => {
+        const response = await fetch(source);
+        if (!response.ok) throw new Error(`无法读取图片：${response.status}`);
+        return response.blob();
+      });
+    }
+    sources.set(source, id);
+    entity[assetKey] = id;
+    delete entity[sourceKey];
+  });
+  return { snapshot, assets, sources };
+}
+
+async function commitSnapshot({ snapshot, assets, sources = new Map(), hydrate = false }, { signal, onProgress } = {}) {
+  const ids = [...assets.keys()];
+  // The journal must survive before touching either asset backend.
+  await markPendingAssets(ids);
+  try {
+    let index = 0;
+    for (const [id, readBlob] of assets) {
+      signal?.throwIfAborted();
+      const blob = await readBlob();
+      await assetStore.write(id, blob);
+      const saved = await assetStore.read(id);
+      if (!blob.size || saved.size !== blob.size) throw new Error('图片写入不完整');
+      onProgress?.(++index, ids.length);
+    }
+    signal?.throwIfAborted();
+    const restored = hydrate ? await hydrateSnapshot(structuredClone(snapshot), sources) : undefined;
+    signal?.throwIfAborted();
+    await writeSnapshot(snapshot, ids);
+    rememberSources(sources);
+    return restored;
+  } catch (error) {
+    if (hydrate) {
+      for (const source of sources.keys()) URL.revokeObjectURL(source);
+    }
+    await discardPendingAssets(ids).catch((failure) => console.warn('暂未清理本次未提交的图片', failure));
+    throw error;
+  }
+}
+
+function enqueueWrite(prepare, options) {
+  const write = () => {
+    options?.signal?.throwIfAborted();
+    return commitSnapshot(prepare(), options);
+  };
+  writeQueue = writeQueue.catch(() => {}).then(() => {
+    // Serialize staging, commit and recovery across tabs when the browser supports it.
+    return navigator.locks ? navigator.locks.request(WRITE_LOCK, write) : write();
+  });
+  return writeQueue;
 }
 
 export function saveAppState(state) {
-  writeQueue = writeQueue.catch(() => {}).then(() => saveNow(state));
-  return writeQueue;
+  const snapshot = copyAppState(state);
+  return enqueueWrite(() => prepareSave(snapshot));
 }
 
-export function replaceAppState(snapshot) {
-  writeQueue = writeQueue.catch(() => {}).then(() => writeSnapshot(snapshot));
-  return writeQueue;
+export function replaceAppState(snapshot, assets, options) {
+  return enqueueWrite(() => ({ snapshot, assets, hydrate: true }), options);
 }

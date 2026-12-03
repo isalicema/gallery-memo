@@ -1,6 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from '../node_modules/fflate/esm/browser.js';
+import { isAssetKey, referencedAssetIds } from './asset-references.js';
 import { AssetStore } from './asset-store.js';
-import { hydrateAppState, replaceAppState, serializeAppState } from './persistence.js';
+import { replaceAppState, snapshotAppState } from './persistence.js';
 
 const FORMAT = 'gallery-memo-backup';
 const VERSION = 1;
@@ -62,10 +63,6 @@ async function sha256(bytes) {
   return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
 }
 
-function isAssetKey(key) {
-  return key === 'assetId' || key.endsWith('AssetId');
-}
-
 async function collectAssets(value, assets, sources, signal, onProgress) {
   checkAbort(signal);
   if (Array.isArray(value)) {
@@ -100,7 +97,7 @@ async function collectAssets(value, assets, sources, signal, onProgress) {
 }
 
 export async function createBackup(state, { signal, onProgress } = {}) {
-  const snapshot = await serializeAppState(state);
+  const snapshot = snapshotAppState(state);
   const assets = new Map();
   const sources = new Map();
   await collectAssets(snapshot, assets, sources, signal, onProgress);
@@ -185,23 +182,6 @@ function validateRecords(records, label) {
   }
 }
 
-function referencedAssetIds(snapshot) {
-  const ids = new Set();
-  function visit(value) {
-    if (Array.isArray(value)) {
-      value.forEach(visit);
-      return;
-    }
-    if (!value || typeof value !== 'object') return;
-    for (const [key, item] of Object.entries(value)) {
-      if (isAssetKey(key) && typeof item === 'string') ids.add(item);
-      else if (item && typeof item === 'object') visit(item);
-    }
-  }
-  visit(snapshot);
-  return ids;
-}
-
 export async function readBackup(file, { signal, onProgress } = {}) {
   checkAbort(signal);
   let entries;
@@ -266,42 +246,17 @@ function remapAssets(value, idMap) {
   }));
 }
 
-function revokeHydratedSources(value) {
-  if (Array.isArray(value)) {
-    value.forEach(revokeHydratedSources);
-    return;
-  }
-  if (!value || typeof value !== 'object') return;
-  for (const item of Object.values(value)) {
-    if (typeof item === 'string' && item.startsWith('blob:')) URL.revokeObjectURL(item);
-    else if (item && typeof item === 'object') revokeHydratedSources(item);
-  }
-}
-
-export async function restoreBackup(backup, { signal, onProgress } = {}) {
+export function restoreBackup(backup, { signal, onProgress } = {}) {
+  checkAbort(signal);
   const idMap = new Map();
-  const stagedIds = [];
-  let hydrated;
-  try {
-    let index = 0;
-    for (const [originalId, asset] of backup.assets) {
-      checkAbort(signal);
-      const id = crypto.randomUUID();
-      await assetStore.write(id, new Blob([asset.bytes], { type: asset.mimeType }));
-      stagedIds.push(id);
-      idMap.set(originalId, id);
-      index += 1;
-      onProgress?.({ phase: 'restore', current: index, total: backup.assets.size });
-    }
-    checkAbort(signal);
-    const snapshot = remapAssets(backup.snapshot, idMap);
-    hydrated = await hydrateAppState(snapshot);
-    checkAbort(signal);
-    await replaceAppState(snapshot);
-    return hydrated;
-  } catch (error) {
-    if (hydrated) revokeHydratedSources(hydrated);
-    await Promise.allSettled(stagedIds.map((id) => assetStore.delete(id)));
-    throw error;
+  const assets = new Map();
+  for (const [originalId, asset] of backup.assets) {
+    const id = crypto.randomUUID();
+    idMap.set(originalId, id);
+    assets.set(id, () => new Blob([asset.bytes], { type: asset.mimeType }));
   }
+  return replaceAppState(remapAssets(backup.snapshot, idMap), assets, {
+    signal,
+    onProgress: (current, total) => onProgress?.({ phase: 'restore', current, total }),
+  });
 }

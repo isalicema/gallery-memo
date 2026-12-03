@@ -7,6 +7,7 @@ import { applyOcrFields } from './src/label-fields.js';
 import { createBackup, readBackup, restoreBackup } from './src/backup.js';
 import { analyzePhoto } from './src/visual-analysis.js';
 import { createVisualPlan } from './src/visual-features.js';
+import { estimateStorage, reclaimUnusedAssets, registerLibraryTab, scanUnusedAssets } from './src/storage-maintenance.js';
 
 const ASSETS = './assets/';
 const PAGE_SIZE = 100;
@@ -72,6 +73,7 @@ const evidenceDialog = $('#evidenceDialog');
 const shareLabelDialog = $('#shareLabelDialog');
 const correctionDialog = $('#correctionDialog');
 const backupDialog = $('#backupDialog');
+const storageDialog = $('#storageDialog');
 const correctionStage = $('#correctionStage');
 const correctionImage = $('#correctionImage');
 let toastTimer;
@@ -84,11 +86,15 @@ let longPressOrigin = null;
 let suppressPhotoClickUntil = 0;
 let saveTimer = null;
 let saveRevision = 0;
+let savedRevision = 0;
 let persistenceReady = false;
 let restoration;
 let backupController = null;
 let pendingBackup = null;
 let backupBusy = false;
+let replacingLibrary = false;
+let storageBusy = false;
+let inspectedAssets = [];
 let visualBusy = false;
 
 function escapeHTML(value = '') {
@@ -119,16 +125,20 @@ function setSaveStatus(message, isError = false) {
 }
 
 async function flushPersistence() {
-  if (!persistenceReady) return;
+  if (!persistenceReady || replacingLibrary || saveRevision === savedRevision) return;
   clearTimeout(saveTimer);
-  await restoration;
   const revision = saveRevision;
   setSaveStatus('正在保存到本地…');
   try {
     await saveAppState(state);
+    savedRevision = revision;
     if (revision === saveRevision) setSaveStatus('已保存到此浏览器');
+    return revision === saveRevision;
   } catch (error) {
-    setSaveStatus('本地保存失败 · 请导出备份', true);
+    if (revision === saveRevision) {
+      setSaveStatus('本地保存失败 · 请导出备份', true);
+      showToast('本地保存失败 · 请导出备份');
+    }
     console.error('保存本地作品库失败', error);
   }
 }
@@ -170,7 +180,10 @@ function applyPersistedState(persisted) {
 
 async function restorePersistentState() {
   try {
-    const persisted = await loadAppState();
+    await registerLibraryTab();
+    const persisted = await loadAppState({
+      onInterruptedWrite: () => showToast('上次保存中断，已回到最近一次成功保存的状态'),
+    });
     if (persisted) applyPersistedState(persisted);
     persistenceReady = true;
     setSaveStatus('已保存到此浏览器');
@@ -1228,7 +1241,7 @@ function splitChosenPhotos() {
   showToast(`已将 ${chosen.length} 张照片一次拆为 ${id}`);
 }
 
-function saveWorks() {
+async function saveWorks() {
   if (!state.groups.length) return;
   const missingSubject = state.groups.filter((group) => !group.photos.some((photo) => photo.role === 'subject'));
   if (missingSubject.length) {
@@ -1297,7 +1310,8 @@ function saveWorks() {
     addedCount ? `新增 ${addedCount} 件作品` : '',
     updatedCount ? `更新 ${updatedCount} 件作品` : '',
   ].filter(Boolean).join('，');
-  showToast(`${message}，现场证据与原片均已保留`);
+  showToast(`${message}，${persistenceReady ? '正在保存到本地…' : '当前为临时状态'}`);
+  if (await flushPersistence()) showToast(`${message}，已保存到此浏览器`);
 }
 
 function getWorkEvidence(work) {
@@ -1885,8 +1899,83 @@ async function applyCorrection() {
 }
 
 function formatBytes(bytes) {
+  if (bytes === 0) return '0 B';
+  if (bytes >= 1024 ** 4) return `${(bytes / 1024 ** 4).toFixed(1)} TB`;
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function refreshStorageQuota() {
+  const estimate = await estimateStorage();
+  $('#storageUsed').textContent = estimate ? formatBytes(estimate.usage) : '—';
+  $('#storageQuota').textContent = estimate ? formatBytes(estimate.quota) : '—';
+  $('#storageAvailable').textContent = estimate ? formatBytes(estimate.available) : '—';
+  const note = $('#storageQuotaNote');
+  note.classList.toggle('is-low', Boolean(estimate?.low));
+  const warning = estimate?.low ? '用量已接近配额，建议先检查可回收图片。' : '';
+  note.textContent = estimate ? `以上是浏览器估算的站点用量。${warning}` : '当前浏览器暂未提供配额估算。';
+}
+
+function setStorageBusy(busy) {
+  storageBusy = busy;
+  $('#scanStorage').disabled = busy || !persistenceReady;
+  $('#reclaimStorage').disabled = busy;
+}
+
+async function openStorage() {
+  await restoration;
+  if (storageDialog.open || storageBusy) return;
+  inspectedAssets = [];
+  $('#reclaimStorage').hidden = true;
+  $('#storageResult').textContent = persistenceReady
+    ? '检查作品库和整理分组已不再引用的本地图片。'
+    : '作品库暂时无法读取，回收不可用。';
+  setStorageBusy(false);
+  storageDialog.showModal();
+  lockBackground();
+  await refreshStorageQuota();
+}
+
+async function inspectStorage() {
+  if (storageBusy || !persistenceReady) return;
+  setStorageBusy(true);
+  inspectedAssets = [];
+  const reclaim = $('#reclaimStorage');
+  reclaim.hidden = true;
+  $('#storageResult').textContent = '正在检查图片引用…';
+  try {
+    const { ids, bytes } = await scanUnusedAssets(state);
+    inspectedAssets = ids;
+    reclaim.hidden = ids.length === 0;
+    reclaim.textContent = `回收 ${ids.length} 张图片`;
+    $('#storageResult').textContent = ids.length
+      ? `可回收 ${ids.length} 张未引用图片，约 ${formatBytes(bytes)}。`
+      : '没有可回收的图片。';
+  } catch (error) {
+    $('#storageResult').textContent = `检查未完成。${error.message}`;
+  } finally {
+    setStorageBusy(false);
+  }
+}
+
+async function reclaimStorage() {
+  if (storageBusy || !persistenceReady || !inspectedAssets.length) return;
+  setStorageBusy(true);
+  $('#storageResult').textContent = '正在复核引用并回收图片…';
+  try {
+    const { removed, bytes, skipped, failed } = await reclaimUnusedAssets(state, inspectedAssets);
+    inspectedAssets = [];
+    $('#reclaimStorage').hidden = true;
+    const skippedNote = skipped ? ` ${skipped} 张已被引用或已处理，已跳过。` : '';
+    const failedNote = failed ? ` ${failed} 张未能全部回收，可以重新检查。` : '';
+    $('#storageResult').textContent = `已回收 ${removed} 张图片，约 ${formatBytes(bytes)}。${skippedNote}${failedNote}`;
+    await refreshStorageQuota();
+  } catch (error) {
+    $('#storageResult').textContent = `回收未完成。${error.message}`;
+  } finally {
+    setStorageBusy(false);
+  }
 }
 
 function updateBackupProgress(progress) {
@@ -2006,8 +2095,8 @@ async function confirmBackupRestore() {
   if (!pendingBackup || backupBusy) return;
   const backup = pendingBackup;
   beginBackupOperation('正在恢复完整作品库', '图片先写入临时资产并验证可读，全部完成后才一次性更新作品库。');
+  replacingLibrary = true;
   clearTimeout(saveTimer);
-  saveRevision += 1;
   try {
     const restored = await restoreBackup(backup, {
       signal: backupController.signal,
@@ -2016,6 +2105,7 @@ async function confirmBackupRestore() {
     applyPersistedState(restored);
     pendingBackup = null;
     persistenceReady = true;
+    savedRevision = saveRevision;
     setSaveStatus('已保存到此浏览器');
     finishBackupOperation();
     closeBackupOperation();
@@ -2027,6 +2117,9 @@ async function confirmBackupRestore() {
       pendingBackup = null;
       showToast('已取消恢复，现有作品库未改变');
     } else showBackupError(error);
+  } finally {
+    replacingLibrary = false;
+    if (saveRevision !== savedRevision) schedulePersistence();
   }
 }
 
@@ -2061,6 +2154,11 @@ document.querySelectorAll('[data-density]').forEach((button) => button.addEventL
   renderLibrary();
 }));
 $('#exportButton').addEventListener('click', exportArchive);
+$('#storageButton').addEventListener('click', openStorage);
+$('#closeStorage').addEventListener('click', () => storageDialog.close());
+$('#scanStorage').addEventListener('click', inspectStorage);
+$('#reclaimStorage').addEventListener('click', reclaimStorage);
+storageDialog.addEventListener('close', unlockBackground);
 $('#importBackupButton').addEventListener('click', () => $('#backupInput').click());
 $('#backupInput').addEventListener('change', (event) => {
   selectBackupFile(event.target.files[0]);

@@ -5,6 +5,7 @@ shots/
 test-results/
 playwright-report/
 dist/
+/project.md
 .env
 .env.*
 !.env.example

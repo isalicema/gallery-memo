@@ -456,6 +456,13 @@ dialog::backdrop { background: rgba(15,23,19,.76); backdrop-filter: blur(7px); }
 .backup-footer { padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-top: 1px solid var(--line); }
 .backup-footer > span { color: var(--ink-faint); font-family: var(--mono); font-size: 7px; }
 .backup-footer > div { display: flex; gap: 8px; }
+#storageDialog .storage-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 10px; }
+#storageDialog .storage-stats div { border-bottom: 0; }
+#storageDialog .storage-stats div:nth-child(2) { border-right: 1px solid var(--line); }
+.storage-quota-note { margin: 0 24px; color: var(--ink-soft); font-size: 11px; line-height: 1.7; }
+.storage-quota-note.is-low { color: var(--accent-dark); }
+#storageResult { padding-bottom: 20px; font-size: 12px; }
+.storage-footer { justify-content: flex-end; }
 .process-record { display: grid; gap: 0; }
 .process-step { position: relative; padding: 0 0 23px 23px; border-left: 1px solid var(--line); }
 .process-step::before { content: ""; position: absolute; left: -4px; top: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
