@@ -1,0 +1,70 @@
+Gallery Memo (看展备忘录)
+Copyright 2026 Machiwhale Studio
+
+The original project code and documentation are available under the Apache
+License, Version 2.0. Third-party software, fonts, and artwork retain the
+terms listed below.
+
+Demo artworks and documentation screenshots
+
+Five images depict works from the Art Institute of Chicago, whose artwork
+records flag these images as public domain under its Open Access program.
+https://www.artic.edu/open-access/open-access-images
+
+- assets/the-bedroom.jpg — Vincent van Gogh, The Bedroom (1889).
+  https://www.artic.edu/artworks/28560
+- assets/self-portrait.jpg — Vincent van Gogh, Self-Portrait (1887).
+  https://www.artic.edu/artworks/80607
+- assets/water-lilies.jpg — Claude Monet, Water Lilies (1906).
+  https://www.artic.edu/artworks/16568
+- assets/cliff-walk.jpg — Claude Monet, Cliff Walk at Pourville (1882).
+  https://www.artic.edu/artworks/14620
+- assets/stacks-of-wheat.jpg — Claude Monet, Stacks of Wheat
+  (Sunset, Snow Effect) (1890–91).
+  https://www.artic.edu/artworks/81545
+
+- assets/japanese-bridge.jpg — Claude Monet, Water Lilies and Japanese
+  Bridge (1899). From the Collection of William Church Osborn, Class of
+  1883, trustee of Princeton University (1914–1951), president of the
+  Metropolitan Museum of Art (1941–1947); given by his family (y1972-15),
+  Princeton University Art Museum. Public domain.
+  https://artmuseum.princeton.edu/art/collections/objects/31852
+  https://commons.wikimedia.org/wiki/File:Claude_Monet_-_Water_Lilies_and_Japanese_Bridge_-_y1972-15_-_Princeton_University_Art_Museum.jpg
+
+Documentation screenshots show the running application with the bundled
+demo. The organizer and darkroom include simulated gallery captures
+generated from the public-domain artwork images.
+
+Visual grouping and text recognition
+
+- OpenCV.js (distributed via @techstark/opencv-js), Apache-2.0.
+  Gallery Memo uses ORB features and its own grouping heuristics.
+  https://github.com/TechStark/opencv-js
+  https://github.com/opencv/opencv
+- Tesseract.js and tesseract.js-core, Apache-2.0.
+  https://github.com/naptha/tesseract.js
+  https://github.com/naptha/tesseract.js-core
+- OCR data for chi_sim, eng, hye, and rus uses the integerized
+  tessdata_best LSTM files (4.0.0_best_int) from the Tesseract.js data
+  packages. The upstream traineddata uses Apache-2.0. The npm packages
+  also list MIT in their package metadata.
+  https://github.com/naptha/tessdata
+  https://github.com/tesseract-ocr/tessdata_best
+
+Other browser dependencies and fonts
+
+- fflate (ZIP archives), MIT. https://github.com/101arrowz/fflate
+- exifr (EXIF metadata), MIT. https://github.com/MikeKovarik/exifr
+- heic-to and its bundled libheif (HEIC previews). heic-to is licensed
+  under LGPL-3.0-or-later. See the upstream license and build instructions
+  for its bundled components and corresponding source.
+  https://github.com/hoppergee/heic-to
+  https://github.com/strukturag/libheif
+- Noto Serif SC, Plus Jakarta Sans, and Space Grotesk, SIL Open Font
+  License 1.1. The font license and copyright notices are in assets/fonts/.
+
+The lockfile identifies the exact npm dependency versions. The desktop
+build copies the package license files for its bundled browser dependencies.
+When redistributing compiled builds, retain those notices and follow the
+applicable redistribution requirements for the bundled components,
+including LGPL requirements for the HEIC decoder.

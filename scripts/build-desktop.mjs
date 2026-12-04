@@ -26,6 +26,8 @@ const registry = new Map([
   ['register-desktop.js', 'scripts/register-desktop.js'],
 ]);
 const licenseFiles = [
+  ['LICENSE', 'LICENSE'],
+  ['NOTICE', 'NOTICE'],
   ...fontLicenses.map((font) => [`assets/fonts/${font}-OFL.txt`, `assets/fonts/${font}-OFL.txt`]),
   ...runtimeLicenses.map((license) => [`vendor/${license}`, `node_modules/${license}`]),
 ];
