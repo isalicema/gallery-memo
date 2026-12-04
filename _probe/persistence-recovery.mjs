@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { attachBackupFixture } from './fixtures.mjs';
 
 const FIXTURE = fileURLToPath(new URL('../assets/the-bedroom.jpg', import.meta.url));
 const SHOTS = fileURLToPath(new URL('../shots/', import.meta.url));
@@ -103,7 +104,7 @@ export async function probePersistenceRecovery({ browser, base, watch, pass }) {
     await writer.locator('.library-header [data-action="organizer"]').click();
     await writer.locator('#fileInput').setInputFiles(FIXTURE);
     await writer.waitForFunction(() => window.recoveryProbePaused);
-    assert.match(await writer.locator('#saveStatus').textContent(), /正在保存/);
+    await writer.locator('#saveStatus').filter({ hasText: '正在保存' }).waitFor();
     await writer.locator('[data-role="subject"]').click();
     await writer.locator('#saveWorksButton').click();
     await writer.locator('#confirmSaveWorksButton').click();
@@ -197,11 +198,14 @@ export async function probePersistenceRecovery({ browser, base, watch, pass }) {
 
     const restorer = await openPage(context, base, watch);
     await pauseAfterFirstImage(restorer);
+    await attachBackupFixture(restorer, join(SHOTS, 'gallery-memo-complete-test.zip'));
     await restorer.evaluate(() => {
       void (async () => {
         const { readBackup, restoreBackup } = await import('./src/backup.js');
-        const zip = await (await fetch('./shots/gallery-memo-complete-test.zip')).blob();
-        await restoreBackup(await readBackup(zip));
+        const input = document.querySelector('#probeBackupFixture');
+        const backup = await readBackup(input.files[0]);
+        input.remove();
+        await restoreBackup(backup);
       })();
     });
     await restorer.waitForFunction(() => window.recoveryProbePaused);

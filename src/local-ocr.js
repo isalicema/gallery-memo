@@ -1,4 +1,4 @@
-import Tesseract from '../node_modules/tesseract.js/dist/tesseract.esm.min.js';
+import Tesseract from '../vendor/tesseract.js/dist/tesseract.esm.min.js';
 
 const { createWorker } = Tesseract;
 import { generateThumbnail } from './image-pipeline.js';
@@ -11,9 +11,9 @@ export async function recognizeLabel(photo, language, onProgress, options = {}) 
   let worker;
   try {
     worker = await createWorker(language.split('+'), 1, {
-      workerPath: '/node_modules/tesseract.js/dist/worker.min.js',
-      corePath: '/node_modules/tesseract.js-core',
-      langPath: '/ocr-data',
+      workerPath: new URL('../vendor/tesseract.js/dist/worker.min.js', import.meta.url).href,
+      corePath: new URL('../vendor/tesseract.js-core/', import.meta.url).href,
+      langPath: new URL('../ocr-data/', import.meta.url).href,
       logger: (message) => onProgress?.(message),
     });
     const result = await worker.recognize(inputUrl);

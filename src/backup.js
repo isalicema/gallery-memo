@@ -1,4 +1,4 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from '../node_modules/fflate/esm/browser.js';
+import { strFromU8, strToU8, unzipSync, zipSync } from '../vendor/fflate/esm/browser.js';
 import { isAssetKey, referencedAssetIds } from './asset-references.js';
 import { AssetStore } from './asset-store.js';
 import { replaceAppState, snapshotAppState } from './persistence.js';

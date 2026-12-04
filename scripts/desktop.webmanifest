@@ -1,0 +1,15 @@
+{
+  "lang": "zh-CN",
+  "name": "看展备忘录",
+  "short_name": "看展备忘录",
+  "description": "在本地整理、校正和欣赏你的看展照片",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f8f7f3",
+  "theme_color": "#1e2b26",
+  "icons": [
+    { "src": "./assets/app-icons/museum-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./assets/app-icons/museum-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "node server.mjs",
+    "build": "node scripts/build-desktop.mjs",
+    "preview": "node server.mjs --dist",
     "probe": "node _probe/flow.mjs",
+    "probe:desktop": "node _probe/desktop.mjs",
     "test": "npm run probe"
   },
   "devDependencies": {

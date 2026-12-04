@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { makeImportFixtures } from './fixtures.mjs';
+import { attachBackupFixture, makeImportFixtures } from './fixtures.mjs';
 import { checkBoundaryDetection } from './boundary-detection.mjs';
 import { probePersistenceRecovery } from './persistence-recovery.mjs';
 import { probeStorageMaintenance } from './storage-maintenance.mjs';
@@ -974,10 +974,12 @@ for (const invalid of invalidBackups) {
   await restorePage.locator('#cancelBackup').click();
   await restorePage.locator('#backupDialog').waitFor({ state: 'hidden' });
 }
+await attachBackupFixture(restorePage, completeBackupPath);
 const interruptedRestore = await restorePage.evaluate(async () => {
   const { readBackup, restoreBackup } = await import('./src/backup.js');
-  const blob = await (await fetch('./shots/gallery-memo-complete-test.zip')).blob();
-  const backup = await readBackup(blob);
+  const input = document.querySelector('#probeBackupFixture');
+  const backup = await readBackup(input.files[0]);
+  input.remove();
   const controller = new AbortController();
   let failure;
   try {

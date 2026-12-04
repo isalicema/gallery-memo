@@ -5,6 +5,7 @@ shots/
 test-results/
 playwright-report/
 dist/
+/.gallery-memo-build-*/
 /project.md
 .env
 .env.*

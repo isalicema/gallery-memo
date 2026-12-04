@@ -1,5 +1,5 @@
-import exifr from '../node_modules/exifr/dist/full.esm.mjs';
-import { heicTo, isHeic } from '../node_modules/heic-to/dist/heic-to.js';
+import exifr from '../vendor/exifr/dist/full.esm.mjs';
+import { heicTo, isHeic } from '../vendor/heic-to/dist/heic-to.js';
 import { generateThumbnail } from './image-pipeline.js';
 
 function parseExifDate(value) {

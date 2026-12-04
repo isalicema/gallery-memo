@@ -1,5 +1,5 @@
 import { computeVisualFeatures } from './visual-features.js';
-import '../node_modules/@techstark/opencv-js/dist/opencv.js';
+import '../vendor/@techstark/opencv-js/dist/opencv.js';
 
 self.onmessage = async (event) => {
   const { id, blob } = event.data;

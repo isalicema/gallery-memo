@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
@@ -33,6 +33,7 @@ function jpegWithExif(source, dateTime, orientation) {
 }
 
 export function makeImportFixtures(shotsDirectory) {
+  mkdirSync(shotsDirectory, { recursive: true });
   const sourcePath = fileURLToPath(new URL('../assets/the-bedroom.jpg', import.meta.url));
   const source = readFileSync(sourcePath);
   const dates = ['2026:11:18 14:32:08', '2026:11:18 14:33:16', '2026:11:18 14:50:00'];
@@ -48,4 +49,15 @@ export function makeImportFixtures(shotsDirectory) {
   const blank = join(shotsDirectory, 'blank-label.png');
   writeFileSync(blank, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=', 'base64'));
   return { exif, corrupt, heic, blank };
+}
+
+export async function attachBackupFixture(page, path) {
+  await page.evaluate(() => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.id = 'probeBackupFixture';
+    input.hidden = true;
+    document.body.append(input);
+  });
+  await page.locator('#probeBackupFixture').setInputFiles(path);
 }
