@@ -5,6 +5,45 @@ import { fileURLToPath } from 'node:url';
 const SHOTS = fileURLToPath(new URL('../shots/', import.meta.url));
 const ORIGINAL = fileURLToPath(new URL('../assets/the-bedroom.jpg', import.meta.url));
 
+async function checkMuseumLabelEntry(page, viewport) {
+  await page.locator('[data-photo-id="A–01-P3"]').click();
+  const block = page.locator('.ocr-block');
+  assert.deepEqual(await block.locator('button').allTextContents(), ['框选展签区域']);
+  assert.equal(await block.getByRole('button', { name: '框选展签区域' }).evaluate((button) => getComputedStyle(button).fontSize), '13px');
+  await block.screenshot({ path: join(SHOTS, `theme-museum-${viewport}-label-entry.png`) });
+  await block.getByRole('button', { name: '框选展签区域' }).click();
+  await page.locator('#correctionDialog[data-mode="label"]').waitFor();
+  await page.waitForFunction(() => !document.querySelector('#applyCorrection').disabled);
+  assert.equal(await page.locator('.artwork-correction-heading').isVisible(), false);
+  assert.equal(await page.locator('.nav-item[data-action="organizer"]').evaluate((node) => getComputedStyle(node, '::before').content), '""');
+  assert.ok(await page.locator('#correctionDialog').evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+  await page.screenshot({ path: join(SHOTS, `theme-museum-${viewport}-label-region.png`) });
+  await page.locator('#closeCorrection').click();
+  assert.equal(await block.locator('#ocrRawText').count(), 0);
+}
+
+async function checkLabelFooter(page, screenshotName) {
+  const bounds = await page.locator('.detail-info').evaluate((info) => {
+    const box = (selector) => info.querySelector(selector).getBoundingClientRect();
+    const badge = box('.source-badge');
+    const edit = box('[data-edit-label]');
+    const correction = box('[data-reedit-work]');
+    return {
+      metadataBottom: box('.metadata-list').bottom,
+      editTop: edit.top,
+      editBottom: edit.bottom,
+      correctionTop: correction.top,
+      centersDifference: Math.abs(badge.top + badge.height / 2 - edit.top - edit.height / 2),
+      rightEdgesDifference: Math.abs(edit.right - correction.right),
+      horizontalGap: edit.left - badge.right,
+    };
+  });
+  assert.ok(bounds.editTop >= bounds.metadataBottom && bounds.editBottom <= bounds.correctionTop, JSON.stringify(bounds));
+  assert.ok(bounds.centersDifference <= 1 && bounds.rightEdgesDifference <= 1 && bounds.horizontalGap >= 0, JSON.stringify(bounds));
+  await page.locator('[data-reedit-work]').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(SHOTS, screenshotName) });
+}
+
 async function darkroomScrollState(page) {
   return page.evaluate(() => {
     const dialog = document.querySelector('#correctionDialog');
@@ -140,6 +179,7 @@ export async function probeThemes({ browser, base, watch, pass }) {
     assert.equal(await page.locator('#organizerView .header-description').textContent(), '先确认拍摄对象，再校正透视。你只需修正系统提出的建议，检查照片。');
     assert.ok(await page.locator('.ocr-block').isVisible());
     await page.screenshot({ path: join(SHOTS, 'theme-museum-organizer.png') });
+    await checkMuseumLabelEntry(page, 'desktop');
     pass('复古为默认，美术馆纸本顶栏、原色画作、详情与全屏欣赏可用，三款字体在本地加载');
 
     await page.locator('.main-nav [data-action="darkroom"]').click();
@@ -205,6 +245,7 @@ export async function probeThemes({ browser, base, watch, pass }) {
     await importedWork.waitFor();
     assert.equal(await page.locator('#museumPhotoCount').textContent(), '1');
     await importedWork.click();
+    await checkLabelFooter(page, 'theme-museum-desktop-label-footer.png');
     await page.locator('[data-detail-tab="evidence"]').click();
     assert.equal(await page.locator('.evidence-item').count(), 1);
     await page.locator('.detail-topbar [data-detail-close]').click();
@@ -216,10 +257,22 @@ export async function probeThemes({ browser, base, watch, pass }) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: join(SHOTS, 'theme-museum-mobile-library.png') });
+    await importedWork.click();
+    await checkLabelFooter(page, 'theme-museum-mobile-label-footer.png');
+    await page.locator('[data-edit-label]').click();
+    assert.ok(await page.locator('#detail-label-title').isVisible());
+    assert.ok(await page.locator('#detail-label-artist').isVisible());
+    assert.equal(await page.locator('#detail-label-originalTitle').isVisible(), false);
+    assert.equal(await page.locator('#detail-label-artistEn').isVisible(), false);
+    assert.ok(await page.locator('.detail-main').evaluate((element) => element.scrollWidth <= element.clientWidth + 1));
+    await page.screenshot({ path: join(SHOTS, 'theme-museum-mobile-label-editor.png') });
+    await page.locator('[data-cancel-label]').click();
+    await page.locator('.detail-topbar [data-detail-close]').click();
     await page.locator('.main-nav [data-action="organizer"]').click();
     await page.locator('.work-group').first().waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     await page.screenshot({ path: join(SHOTS, 'theme-museum-mobile-organizer.png') });
+    await checkMuseumLabelEntry(page, 'mobile');
     await page.locator('#correctButton').scrollIntoViewIfNeeded();
     await page.evaluate(() => window.scrollBy(0, 155));
     assert.ok(await page.evaluate(() => scrollY > 0));
@@ -238,8 +291,16 @@ export async function probeThemes({ browser, base, watch, pass }) {
     const handle = page.locator('[data-corner="0"]');
     const handleBox = await handle.boundingBox();
     const points = await page.locator('#correctionPolygon').getAttribute('points');
+    const opposite = await page.locator('[data-corner="2"]').boundingBox();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: handleBox.x + handleBox.width / 2, y: handleBox.y + handleBox.height / 2 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: opposite.x + opposite.width / 2, y: opposite.y + opposite.height / 2 }] });
+    assert.equal(await page.locator('#correctionPolygon').getAttribute('points'), points);
+    await page.locator('#correctionHint.is-order-blocked').waitFor();
+    await page.screenshot({ path: join(SHOTS, 'theme-museum-mobile-corner-warning.png') });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await touchDrag(cdp, handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2, 26);
     assert.notEqual(await page.locator('#correctionPolygon').getAttribute('points'), points);
+    assert.equal(await page.locator('#correctionHint.is-order-blocked').count(), 0);
     assert.equal((await darkroomScrollState(page)).scrollTop, 0);
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await page.locator('#applyCorrection').click();

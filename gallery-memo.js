@@ -1,10 +1,10 @@
 import { loadAppState, saveAppState } from './src/persistence.js';
-import { knownAuthor, rankAuthors } from './src/author-filters.js';
-import { clonePoints, detectArtworkFrames } from './src/boundary-detection.js';
+import { alternateAuthor, knownAuthor, primaryAuthor, rankAuthors } from './src/author-filters.js';
+import { clonePoints, detectArtworkFrames, isOrderedQuad } from './src/boundary-detection.js';
 import { isImageCandidate, preparePhoto } from './src/photo-import.js';
 import { generateThumbnail } from './src/image-pipeline.js';
 import { recognizeLabel } from './src/local-ocr.js';
-import { applyOcrFields } from './src/label-fields.js';
+import { applyManualLabelField, applyOcrFields, distinctLabelName, DISPLAY_LABEL_FIELDS, LABEL_FIELDS, SUPPLEMENTAL_LABEL_FIELDS } from './src/label-fields.js';
 import { createBackup, readBackup, restoreBackup } from './src/backup.js';
 import { analyzePhoto } from './src/visual-analysis.js';
 import { createVisualPlan } from './src/visual-features.js';
@@ -45,6 +45,7 @@ const state = {
   visibleCount: 30,
   detailWorkId: null,
   detailTab: 'work',
+  editingLabel: false,
   detailEvidencePhotoId: null,
   evidenceZoom: false,
   editingWorkId: null,
@@ -78,6 +79,10 @@ const backupDialog = $('#backupDialog');
 const storageDialog = $('#storageDialog');
 const correctionStage = $('#correctionStage');
 const correctionImage = $('#correctionImage');
+const correctionHandles = [...correctionStage.querySelectorAll('.corner-handle')];
+const correctionHint = $('#correctionHint');
+const defaultCorrectionHint = correctionHint.textContent;
+const labelRecognitionProgress = new WeakMap();
 let toastTimer;
 let demoGroupsPromise;
 let dragCorner = null;
@@ -95,6 +100,7 @@ let backupController = null;
 let pendingBackup = null;
 let backupBusy = false;
 let replacingLibrary = false;
+let savingDetailLabel = false;
 let storageBusy = false;
 let inspectedAssets = [];
 let visualBusy = false;
@@ -104,8 +110,20 @@ function escapeHTML(value = '') {
 }
 
 function displayArtist(work) {
-  const names = [work.artist, work.artistEn].filter(knownAuthor).map((name) => name.trim());
-  return [...new Set(names)].join(' · ') || '作者待确认';
+  return primaryAuthor(work) || '作者待确认';
+}
+
+function labelFieldValues(metadata, fieldSources = metadata.fieldSources) {
+  const authors = { artist: metadata.artist, artistEn: metadata.artistEn, fieldSources };
+  const artist = primaryAuthor(authors);
+  return {
+    title: metadata.title,
+    artist,
+    year: metadata.year,
+    medium: metadata.medium,
+    originalTitle: fieldSources?.originalTitle === 'ocr' ? '' : distinctLabelName(metadata.originalTitle, metadata.title),
+    artistEn: distinctLabelName(alternateAuthor(authors), artist),
+  };
 }
 
 function showToast(message) {
@@ -437,9 +455,10 @@ function getFilteredWorks(byWork) {
   const query = $('#searchInput').value.trim().toLowerCase();
   const authors = state.filter === 'all' ? null : byWork || rankAuthors(state.works).byWork;
   return state.works.filter((work) => {
-    const filterMatch = !authors || authors.get(work) === state.filter;
-    const queryMatch = !query || `${work.title} ${work.originalTitle} ${work.artist} ${work.artistEn}`.toLowerCase().includes(query);
-    return filterMatch && queryMatch;
+    if (authors && authors.get(work) !== state.filter) return false;
+    if (!query) return true;
+    const { title, originalTitle, artist, artistEn } = labelFieldValues(work);
+    return `${title} ${originalTitle} ${artist} ${artistEn}`.toLowerCase().includes(query);
   });
 }
 
@@ -852,8 +871,29 @@ function ocrLanguageSelector(group) {
   return `<label class="ocr-language"><span>识别语言</span><select id="ocrLanguage">${options.map(([value, label]) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`;
 }
 
-function ocrRawEditor(group) {
-  return `<div class="ocr-raw"><label for="ocrRawText">展签原文</label><textarea id="ocrRawText" rows="5" placeholder="识别原文会显示在这里">${escapeHTML(group.labelText || '')}</textarea><p class="ocr-source">✓ 本地 OCR${Number.isFinite(group.ocrConfidence) ? ` · 置信度 ${Math.round(group.ocrConfidence)}%` : ''} · 原文可修改</p><div class="ocr-actions"><button class="text-button" id="ocrButton">重新识别</button><button class="text-button" id="adjustLabelRegion">调整展签区域</button></div></div>`;
+function ocrRegionAction(group, photo) {
+  const progress = labelRecognitionProgress.get(group);
+  const buttonClass = group.ocrDone ? 'text-button' : 'button button-small button-primary ocr-button';
+  const label = photo.labelPoints
+    ? (group.ocrDone ? '调整区域并重新识别' : '核对区域并重试')
+    : '框选展签区域';
+  return `<div class="ocr-actions">
+    ${progress ? `<p class="ocr-source" id="ocrProgress" role="status">${progress}</p>` : `<button type="button" class="${buttonClass}" id="adjustLabelRegion">${label}</button>`}
+    ${group.ocrError ? `<p class="ocr-error" role="status">${escapeHTML(group.ocrError)}</p>` : ''}
+  </div>`;
+}
+
+function ocrRawEditor(group, photo) {
+  const recognizing = labelRecognitionProgress.has(group);
+  return `<div class="ocr-raw"><label for="ocrRawText">展签原文</label><textarea id="ocrRawText" rows="5" placeholder="识别原文会显示在这里"${recognizing ? ' readonly' : ''}>${escapeHTML(group.labelText || '')}</textarea><p class="ocr-source">✓ 本地 OCR${Number.isFinite(group.ocrConfidence) ? ` · 置信度 ${Math.round(group.ocrConfidence)}%` : ''}${recognizing ? '' : ' · 原文可修改'}</p>${photoHasLabel(photo) ? `${ocrLanguageSelector(group)}${ocrRegionAction(group, photo)}` : ''}</div>`;
+}
+
+function renderLabelFields(metadata, fieldSources, prefix) {
+  const values = labelFieldValues(metadata, fieldSources);
+  const renderField = ([field, label]) => `<div class="ocr-field"><label for="${prefix}-${field}">${label}${values[field] && fieldSources?.[field] === 'ocr' ? '<span class="field-source">自动填入</span>' : ''}</label><input id="${prefix}-${field}" name="${field}" ${prefix === 'organizer-label' ? `data-ocr-field="${field}"` : ''} value="${escapeHTML(values[field] ?? '')}" placeholder="待确认"></div>`;
+  return `<p class="label-fields-hint">作品库和详情顶部显示这里的作品名和作者。</p>
+    ${DISPLAY_LABEL_FIELDS.map(renderField).join('')}
+    <details class="label-supplement"><summary>原始题名与作者外文名（可选）</summary><div class="ocr-fields">${SUPPLEMENTAL_LABEL_FIELDS.map(renderField).join('')}</div></details>`;
 }
 
 const DEFAULT_TONAL = { brightness: 100, exposure: 0, contrast: 100 };
@@ -994,12 +1034,12 @@ function renderInspector() {
     : photo.src;
   let ocrContent;
   if (group.ocrDone || !groupHasLabel) {
-    ocrContent = `${group.ocrDone ? `${ocrLanguageSelector(group)}${ocrRawEditor(group)}` : ''}<div class="ocr-fields">
-      ${[['title', '作品名'], ['artist', '作者'], ['year', '年代']].map(([field, label]) => `<div class="ocr-field"><label>${label}${group.fieldSources?.[field] === 'ocr' ? '<span class="field-source">自动填入</span>' : ''}</label><input data-ocr-field="${field}" value="${escapeHTML(group.metadata[field] || '')}" placeholder="待确认"></div>`).join('')}
+    ocrContent = `${group.ocrDone ? ocrRawEditor(group, photo) : ''}<div class="ocr-fields">
+      ${renderLabelFields(group.metadata, group.fieldSources, 'organizer-label')}
       <p class="ocr-source">${group.ocrDone ? '原文与字段均可人工修正' : '暂无展签 · 当前信息由用户填写'}</p>
     </div>`;
   } else if (photoHasLabel(photo)) {
-    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>识别这张照片中的展签</strong><p>本地 OCR · 照片不会上传<br>首次使用需要下载语言包</p></div></div>${ocrLanguageSelector(group)}${group.ocrError ? `<p class="ocr-error">${escapeHTML(group.ocrError)}</p>` : ''}<button class="button button-small button-outline ocr-button" id="ocrButton">识别展签</button><button class="text-button" id="adjustLabelRegion">调整展签区域</button>`;
+    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol" aria-hidden="true">Aa</span><div><strong>展签识别</strong><p>本地 OCR · 照片不会上传</p></div></div>${ocrLanguageSelector(group)}${ocrRegionAction(group, photo)}`;
   } else {
     ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>展签信息尚未读取</strong><p>选择组内包含展签的照片，提取作者与作品名</p></div></div>`;
   }
@@ -1309,27 +1349,32 @@ async function saveWorks() {
     const existing = group.workId ? state.works.find((work) => work.id === group.workId) : null;
     const subject = group.photos.find((photo) => photo.role === 'subject');
     const image = group.correctedSrc || subject.src;
+    const fieldSources = { ...(group.fieldSources || existing?.fieldSources) };
+    if (group.artistTouched) fieldSources.artist = 'manual';
+    const hasManualArtist = fieldSources.artist === 'manual';
+    const staleAlternate = hasManualArtist && fieldSources.artistEn === 'ocr';
+    const alternateArtist = staleAlternate ? '' : group.metadata.artistEn ?? existing?.artistEn;
+    const artist = hasManualArtist ? group.metadata.artist : [group.metadata.artist, existing?.artist, alternateArtist].find(knownAuthor);
+    if (staleAlternate) delete fieldSources.artistEn;
     const nextWork = {
       ...existing,
       ...group.metadata,
-      title: group.metadata.title || existing?.title || `未命名作品 ${index + 1}`,
-      artist: [group.metadata.artist, existing?.artist, group.metadata.artistEn, existing?.artistEn].find(knownAuthor) || '作者待确认',
-      artistEn: group.artistTouched
-        ? [group.metadata.artist, existing?.artist, group.metadata.artistEn, existing?.artistEn].find(knownAuthor) || '作者待确认'
-        : [group.metadata.artistEn, existing?.artistEn, group.metadata.artist, existing?.artist].find(knownAuthor) || '作者待确认',
-      year: group.metadata.year || existing?.year || '年代未知',
+      title: String(group.metadata.title ?? existing?.title ?? '').trim() || `未命名作品 ${index + 1}`,
+      artist: knownAuthor(artist) ? artist.trim() : '作者待确认',
+      artistEn: knownAuthor(alternateArtist) ? alternateArtist.trim() : '',
+      year: (group.metadata.year ?? existing?.year) || '年代未知',
       image,
       thumbnail: group.corrected ? null : subject.thumbnailSrc || existing?.thumbnail || null,
       sourceCount: group.photos.length,
       evidence: group.photos,
       status: group.ocrDone ? '展签确认' : '用户填写',
       corrected: group.corrected,
-      labelText: group.labelText || existing?.labelText || '',
+      labelText: group.labelText ?? existing?.labelText ?? '',
       ocrConfidence: group.ocrConfidence ?? existing?.ocrConfidence,
       ocrLanguage: group.ocrLanguage || existing?.ocrLanguage,
       ocrEngine: group.ocrEngine || existing?.ocrEngine,
       ocrEdited: group.ocrEdited || existing?.ocrEdited || false,
-      fieldSources: group.fieldSources || existing?.fieldSources || {},
+      fieldSources,
       tonalBaseSrc: group.tonalBaseSrc || existing?.tonalBaseSrc || null,
       tonalBaseAssetId: group.tonalBaseAssetId || existing?.tonalBaseAssetId || null,
       tonalAdjustments: group.tonalAdjustments || existing?.tonalAdjustments || { ...DEFAULT_TONAL },
@@ -1371,6 +1416,17 @@ function getWorkEvidence(work) {
   return work.evidence?.length ? work.evidence : [{ id: `${work.id}-source`, role: 'subject', src: work.image, time: '原始图像' }];
 }
 
+function renderDetailLabelEditor(work) {
+  return `<form id="detailLabelForm" class="detail-label-editor" aria-label="编辑展签">
+    <fieldset>
+      <div class="ocr-fields">${renderLabelFields(work, work.fieldSources, 'detail-label')}</div>
+      <div class="ocr-raw"><label for="detail-labelText">展签原文</label><textarea id="detail-labelText" name="labelText" rows="4">${escapeHTML(work.labelText ?? '')}</textarea></div>
+      <p class="ocr-error" role="alert" hidden></p>
+      <div class="detail-label-actions"><button class="button button-small button-quiet" type="button" data-cancel-label>取消</button><button class="button button-small button-primary" type="submit">保存展签</button></div>
+    </fieldset>
+  </form>`;
+}
+
 function renderDetail() {
   const work = state.works.find((item) => item.id === state.detailWorkId);
   if (!work) return;
@@ -1379,7 +1435,9 @@ function renderDetail() {
   const realOriginalCount = museum ? collectionOriginals([work]).size : evidence.length;
   const visitDate = museum ? captureDateRange(evidence) : '';
   let tabContent;
-  if (state.detailTab === 'evidence') {
+  if (state.editingLabel) {
+    tabContent = renderDetailLabelEditor(work);
+  } else if (state.detailTab === 'evidence') {
     tabContent = evidence.length
       ? `<div class="evidence-grid">${evidence.map((photo) => `<button class="evidence-item" data-evidence-photo-id="${photo.id}" aria-label="放大查看${photoRoleText(photo)}"><img src="${photo.src}" alt="${photoRoleText(photo)}"><span class="evidence-caption"><span>${photoRoleText(photo)}</span><span>${photo.time}</span></span></button>`).join('')}</div>`
       : '<p class="detail-evidence-empty">这件作品还没有现场原片。</p>';
@@ -1390,15 +1448,16 @@ function renderDetail() {
       <div class="process-step"><strong>身份来源 · ${work.status}</strong><p>作者、作品名与年代保留来源状态，后续修改不会覆盖展签原文。</p></div>
     </div>`;
   } else {
+    const { originalTitle, artistEn } = labelFieldValues(work);
     tabContent = `<dl class="metadata-list">
-      <div><dt>原始题名</dt><dd>${escapeHTML(work.originalTitle || '—')}</dd></div>
-      <div><dt>艺术家</dt><dd>${escapeHTML(displayArtist(work))}</dd></div>
-      <div><dt>创作年代</dt><dd>${escapeHTML(work.year)}</dd></div>
+      ${originalTitle ? `<div><dt>原始题名</dt><dd>${escapeHTML(originalTitle)}</dd></div>` : ''}
+      ${artistEn ? `<div><dt>作者外文名</dt><dd>${escapeHTML(artistEn)}</dd></div>` : ''}
+      <div><dt>创作年代</dt><dd>${escapeHTML(work.year || '年代未知')}</dd></div>
       <div><dt>媒介</dt><dd>${escapeHTML(work.medium || '待确认')}</dd></div>
       ${work.labelText ? `<div><dt>展签原文</dt><dd style="white-space:pre-wrap">${escapeHTML(work.labelText)}</dd></div>` : ''}
       ${museum ? (visitDate ? `<div><dt>拍摄日期</dt><dd>${visitDate}</dd></div>` : '') : '<div><dt>观看记录</dt><dd>欧洲绘画 · 演示收藏<br>2026.11.18</dd></div>'}
       <div><dt>${museum ? '现场原片' : '现场证据'}</dt><dd>${realOriginalCount} 张照片</dd></div>
-    </dl><span class="source-badge">✓ ${work.status}</span>`;
+    </dl><div class="detail-label-footer"><span class="source-badge">✓ ${work.status}</span><p id="detailLabelStatus" role="status"></p><button class="text-button" type="button" data-edit-label>编辑展签</button></div>`;
   }
   $('#detailContent').innerHTML = `
     <div class="detail-shell ${state.zen ? 'is-zen' : ''}">
@@ -1409,9 +1468,9 @@ function renderDetail() {
           <p class="eyebrow">${work.id} · THE ARTWORK</p>
           <h2>${escapeHTML(work.title)}</h2>
           <p class="detail-artist">${escapeHTML(displayArtist(work))}</p>
-          <div class="detail-tabs">${[['work', '作品信息'], ['evidence', '现场证据'], ['record', '处理记录']].map(([tab, label]) => `<button data-detail-tab="${tab}" class="${state.detailTab === tab ? 'is-active' : ''}">${label}</button>`).join('')}</div>
+          ${state.editingLabel ? '' : `<div class="detail-tabs">${[['work', '作品信息'], ['evidence', '现场证据'], ['record', '处理记录']].map(([tab, label]) => `<button data-detail-tab="${tab}" class="${state.detailTab === tab ? 'is-active' : ''}">${label}</button>`).join('')}</div>`}
           ${tabContent}
-          <div class="detail-actions"><button class="button button-primary detail-primary-action" data-zen>全屏欣赏</button>${work.evidence?.some((photo) => photo.role === 'subject') ? '<button class="button button-quiet detail-edit-action" data-reedit-work>重新整理 / 校正</button>' : ''}<button class="detail-return-action" data-detail-close>← 返回作品库</button></div>
+          ${state.editingLabel ? '' : `<div class="detail-actions"><button class="button button-primary detail-primary-action" data-zen>全屏欣赏</button>${work.evidence?.some((photo) => photo.role === 'subject') ? '<button class="button button-quiet detail-edit-action" data-reedit-work>重新整理 / 校正</button>' : ''}<button class="detail-return-action" data-detail-close>← 返回作品库</button></div>`}
         </aside>
       </div>
     </div>`;
@@ -1420,10 +1479,75 @@ function renderDetail() {
 function openDetail(workId) {
   state.detailWorkId = workId;
   state.detailTab = 'work';
+  state.editingLabel = false;
   state.zen = false;
   renderDetail();
   lockBackground();
   detailDialog.showModal();
+}
+
+function closeDetailLabelEditor(message = '') {
+  state.editingLabel = false;
+  renderDetail();
+  $('#detailLabelStatus').textContent = message;
+  $('[data-edit-label]').focus();
+}
+
+function patchLabelFields(metadata, fieldSources, changes) {
+  const label = { metadata: { ...metadata }, fieldSources: { ...fieldSources } };
+  const artist = primaryAuthor({ artist: metadata.artist, artistEn: metadata.artistEn, fieldSources });
+  if (artist && !knownAuthor(metadata.artist)) label.metadata.artist = artist;
+  for (const [field, value] of changes) applyManualLabelField(label, field, value);
+  return label;
+}
+
+async function saveDetailLabel(form) {
+  if (savingDetailLabel) return;
+  const work = state.works.find((item) => item.id === state.detailWorkId);
+  if (!work) return;
+  const values = new FormData(form);
+  const previousValues = labelFieldValues(work);
+  const changes = LABEL_FIELDS.map(([field]) => [field, values.get(field).trim()])
+    .filter(([field, value]) => value !== String(previousValues[field] ?? '').trim());
+  const rawText = values.get('labelText');
+  const rawChanged = rawText !== (work.labelText ?? '');
+  if (!changes.length && !rawChanged) {
+    closeDetailLabelEditor();
+    return;
+  }
+  const error = form.querySelector('[role="alert"]');
+  if (!persistenceReady || replacingLibrary) {
+    error.textContent = '本地存储暂不可用，展签还未保存。';
+    error.hidden = false;
+    return;
+  }
+
+  savingDetailLabel = true;
+  error.hidden = true;
+  const fieldset = form.querySelector('fieldset');
+  fieldset.disabled = true;
+  const rawPatch = rawChanged ? { labelText: rawText, ocrEdited: true } : {};
+  const { metadata, fieldSources } = patchLabelFields(work, work.fieldSources, changes);
+  const updatedWork = { ...metadata, title: metadata.title || '未命名作品', fieldSources, ...rawPatch };
+  const draft = state.groups.find((group) => group.workId === work.id);
+  const previousDraftLabel = draft && {
+    metadata: draft.metadata, fieldSources: draft.fieldSources, labelText: draft.labelText, ocrEdited: draft.ocrEdited,
+  };
+  if (draft) Object.assign(draft, patchLabelFields(draft.metadata, draft.fieldSources, changes), rawPatch);
+  state.works = state.works.map((item) => item === work ? updatedWork : item);
+  schedulePersistence();
+  const saved = await flushPersistence();
+  savingDetailLabel = false;
+  if (saved === undefined) {
+    state.works = state.works.map((item) => item === updatedWork ? work : item);
+    if (draft) Object.assign(draft, previousDraftLabel);
+    fieldset.disabled = false;
+    error.textContent = '展签保存失败，请重试。';
+    error.hidden = false;
+    return;
+  }
+  renderLibrary();
+  closeDetailLabelEditor('已保存展签');
 }
 
 function renderEvidenceViewer() {
@@ -1530,7 +1654,7 @@ async function startReedit(workId, photoId = null) {
     metadata: {
       title: work.title,
       originalTitle: work.originalTitle,
-      artist: knownAuthor(work.artist) ? work.artist : '',
+      artist: primaryAuthor(work),
       artistEn: knownAuthor(work.artistEn) ? work.artistEn : '',
       year: work.year,
       medium: work.medium,
@@ -1541,7 +1665,7 @@ async function startReedit(workId, photoId = null) {
     ocrLanguage: work.ocrLanguage,
     ocrEngine: work.ocrEngine,
     ocrEdited: work.ocrEdited || false,
-    fieldSources: work.fieldSources || {},
+    fieldSources: { ...work.fieldSources },
     corrected: !!work.corrected,
     correctedSrc: work.corrected ? work.image : null,
     correctedAssetId: work.corrected ? work.imageAssetId || null : null,
@@ -1568,11 +1692,25 @@ function defaultCorrectionPoints() {
   return [{ x: 4, y: 4 }, { x: 96, y: 4 }, { x: 96, y: 96 }, { x: 4, y: 96 }];
 }
 
+function hasValidCorrectionOrder(points, image) {
+  return isOrderedQuad(points, image.naturalWidth / image.naturalHeight);
+}
+
+function setCorrectionOrderHint(blockedHandle = null) {
+  const text = blockedHandle
+    ? `请把 ${blockedHandle.getAttribute('aria-label')} 留在对应方向，避免画面翻转。`
+    : defaultCorrectionHint;
+  if (correctionHint.textContent === text) return;
+  correctionHint.textContent = text;
+  correctionHint.classList.toggle('is-order-blocked', Boolean(blockedHandle));
+  correctionHandles.forEach((handle) => handle.classList.toggle('is-order-blocked', handle === blockedHandle));
+}
+
 function updateCorrectionPoints() {
   if (!state.correction) return;
   const points = state.correction.points;
   $('#correctionPolygon').setAttribute('points', points.map((point) => `${point.x},${point.y}`).join(' '));
-  document.querySelectorAll('.corner-handle').forEach((handle, index) => {
+  correctionHandles.forEach((handle, index) => {
     handle.style.left = `${points[index].x}%`;
     handle.style.top = `${points[index].y}%`;
   });
@@ -1588,6 +1726,11 @@ function updateCorrectionPoints() {
 
 function hideCorrectionLoupe() {
   $('#correctionLoupe').hidden = true;
+}
+
+function finishCornerDrag() {
+  dragCorner = null;
+  hideCorrectionLoupe();
 }
 
 function updateCorrectionLoupe(clientX, clientY) {
@@ -1643,6 +1786,11 @@ function fitCorrectionStage() {
 }
 
 function showCorrectionDialog() {
+  const mode = state.correction.mode;
+  correctionDialog.dataset.mode = mode;
+  $('#correctionKicker').textContent = mode === 'label' ? 'LABEL OCR' : 'MANUAL RECTIFICATION';
+  correctionImage.alt = mode === 'label' ? '待框选展签的照片' : '待校正的作品主体照片';
+  setCorrectionOrderHint();
   lockBackground();
   if (document.documentElement.dataset.theme === 'museum') {
     mainContent.inert = true;
@@ -1657,34 +1805,32 @@ function showCorrectionDialog() {
 async function initializeCorrectionFrames(photo) {
   const correction = state.correction;
   if (!correction) return;
-  let frames;
-  let initialFrames;
-  let status;
-  if (photo.savedPoints && photo.correctionFrames) {
-    frames = { art: clonePoints(photo.correctionFrames.art), frame: clonePoints(photo.correctionFrames.frame) };
-    initialFrames = photo.autoFrames ? { art: clonePoints(photo.autoFrames.art), frame: clonePoints(photo.autoFrames.frame) } : { art: clonePoints(photo.correctionFrames.art), frame: clonePoints(photo.correctionFrames.frame) };
-    correction.points = clonePoints(photo.savedPoints);
-    status = '已恢复上次校正角点，可继续微调';
-  } else {
-    if (photo.points && photo.framePoints) {
-      initialFrames = { art: clonePoints(photo.points), frame: clonePoints(photo.framePoints) };
-      status = '已自动定位作品边界，请核对并微调';
-    } else {
-      $('#detectionStatus').textContent = '正在自动估计作品边界…';
-      const detected = await detectArtworkFrames(correction.sourceImage);
-      initialFrames = { art: detected.artPoints, frame: detected.framePoints };
-      status = detected.detection === 'auto'
-        ? '已自动估计作品边界，请核对并微调'
-        : '未能可靠识别边界，已取整幅作品，请手动调整';
-    }
-    frames = { art: clonePoints(initialFrames.art), frame: clonePoints(initialFrames.frame) };
-    correction.points = clonePoints(frames[correction.includeFrame ? 'frame' : 'art']);
+  const valid = (points) => hasValidCorrectionOrder(points, correction.sourceImage);
+  const hadSavedPoints = Boolean(photo.savedPoints);
+  const savedPoints = valid(photo.savedPoints) ? photo.savedPoints : null;
+  let initialFrames = { art: photo.points, frame: photo.framePoints };
+  let status = '已自动定位作品边界，请核对并微调';
+  // Refresh the reset target for uploaded photos, even when reopening previously saved manual points.
+  if (!valid(initialFrames.art) || !valid(initialFrames.frame)) {
+    $('#detectionStatus').textContent = '正在自动估计作品边界…';
+    const detected = await detectArtworkFrames(correction.sourceImage);
+    initialFrames = { art: detected.artPoints, frame: detected.framePoints };
+    if (detected.detection === 'fallback') status = '未能可靠识别边界，已用原片范围起框，请手动调整';
+    else if (detected.separateFrame) status = '已分别估计画框外沿与画面边界，请核对并微调';
+    else status = '已估计作品边界，可分别微调含框和去框选区';
   }
-  if (state.correction !== correction) return;
-  correction.frames = frames;
+  if (state.correction !== correction || !correctionDialog.open) return;
+  const mode = correction.includeFrame ? 'frame' : 'art';
+  correction.frames = Object.fromEntries(['art', 'frame'].map((key) => {
+    const saved = photo.correctionFrames?.[key];
+    return [key, clonePoints(valid(saved) ? saved : initialFrames[key])];
+  }));
+  correction.points = clonePoints(savedPoints || (hadSavedPoints ? initialFrames[mode] : correction.frames[mode]));
   correction.initialFrames = initialFrames;
+  correction.initialStatus = status;
   $('#includeFrame').checked = correction.includeFrame;
-  $('#detectionStatus').textContent = status;
+  $('#detectionStatus').textContent = savedPoints ? '已恢复上次校正角点，可继续微调'
+    : hadSavedPoints ? `上次角点顺序异常。${status}` : status;
   $('#applyCorrection').disabled = false;
   updateCorrectionPoints();
 }
@@ -1692,22 +1838,22 @@ async function initializeCorrectionFrames(photo) {
 async function initializeLabelRegion(photo) {
   const correction = state.correction;
   if (!correction) return;
-  if (photo.labelPoints) {
-    correction.points = clonePoints(photo.labelPoints);
-    correction.initialFrames = { art: clonePoints(photo.labelPoints), frame: clonePoints(photo.labelPoints) };
-    correction.frames = { art: clonePoints(photo.labelPoints), frame: clonePoints(photo.labelPoints) };
-    $('#detectionStatus').textContent = '已恢复上次展签区域，可继续微调';
-  } else {
+  let points = photo.labelPoints;
+  let status = '已恢复上次展签区域，可继续微调';
+  if (!hasValidCorrectionOrder(points, correction.sourceImage)) {
     $('#detectionStatus').textContent = '正在估计展签区域…';
     const detected = await detectArtworkFrames(correction.sourceImage);
-    correction.points = detected.framePoints;
-    correction.initialFrames = { art: detected.artPoints, frame: detected.framePoints };
-    correction.frames = { art: detected.artPoints, frame: detected.framePoints };
-    $('#detectionStatus').textContent = detected.detection === 'auto'
-      ? '已自动估计展签区域，请框住文字而不是整幅作品'
+    points = detected.framePoints;
+    status = detected.detection === 'auto'
+      ? '已建议展签区域，请核对四角。'
       : '未能可靠识别展签，请手动框选文字区域';
+    if (photo.labelPoints) status = `上次角点顺序异常。${status}`;
   }
-  if (state.correction !== correction) return;
+  if (state.correction !== correction || !correctionDialog.open) return;
+  correction.points = clonePoints(points);
+  correction.initialFrames = { art: points, frame: points };
+  correction.frames = { art: clonePoints(points), frame: clonePoints(points) };
+  $('#detectionStatus').textContent = status;
   $('#applyCorrection').disabled = false;
   updateCorrectionPoints();
 }
@@ -1715,7 +1861,7 @@ async function initializeLabelRegion(photo) {
 function openLabelCorrection() {
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   const photo = group?.photos.find((item) => item.id === state.activePhotoId);
-  if (!group || !photo) return;
+  if (!group || !photo || labelRecognitionProgress.has(group)) return;
   if (!photoHasLabel(photo)) {
     showToast('请先确认这张照片包含展签');
     return;
@@ -1724,7 +1870,8 @@ function openLabelCorrection() {
     mode: 'label',
     groupId: group.id,
     photoId: photo.id,
-    points: clonePoints(photo.labelPoints || defaultCorrectionPoints()),
+    language: $('#ocrLanguage')?.value || group.ocrLanguage || state.ocrLanguage,
+    points: defaultCorrectionPoints(),
     includeFrame: false,
     frames: null,
     initialFrames: null,
@@ -1732,7 +1879,7 @@ function openLabelCorrection() {
   $('#correctionWorkId').textContent = `LABEL ${group.id}`;
   $('#correctionTitle').textContent = '框选展签，再识别文字。';
   $('#correctionPanelTitle').textContent = '展签区域';
-  $('#correctionDescription').textContent = '只处理框内文字，自动灰度与对比度增强，再执行本地 OCR。';
+  $('#correctionDescription').textContent = '框住展签文字，尽量避开画作、墙面和其他标签。';
   $('#frameOption').hidden = true;
   $('#applyCorrection').innerHTML = '识别此区域 <span>→</span>';
   $('#processingNote').textContent = '区域预处理与 OCR 均在当前浏览器内完成';
@@ -1761,7 +1908,7 @@ function openCorrection() {
     mode: 'artwork',
     groupId: group.id,
     photoId: photo.id,
-    points: clonePoints(photo.savedPoints || photo.points || defaultCorrectionPoints()),
+    points: defaultCorrectionPoints(),
     includeFrame: photo.includeFrame === true,
     frames: null,
     initialFrames: null,
@@ -1787,49 +1934,43 @@ function openCorrection() {
   showCorrectionDialog();
 }
 
-async function runOcr(group, photo, source = null) {
-  const button = $('#ocrButton');
-  const language = $('#ocrLanguage')?.value || state.ocrLanguage;
+async function runOcr(group, photo, source, language) {
+  if (labelRecognitionProgress.has(group)) return;
   state.ocrLanguage = language;
   group.ocrError = null;
-  if (button) {
-    button.disabled = true;
-    button.textContent = '正在预处理展签区域…';
-  }
+  const viewShowsGroup = () => state.groups.find((item) => item.id === state.activeGroupId) === group;
+  const photoStillInGroup = () => state.groups.includes(group) && group.photos.includes(photo) && photoHasLabel(photo);
+  labelRecognitionProgress.set(group, '正在准备展签识别…');
+  if (viewShowsGroup()) renderInspector();
   try {
-    const imageSource = source || (photo.labelPoints ? warpPerspective(await loadImage(photo.src), photo.labelPoints) : null);
     const result = await recognizeLabel(photo, language, (message) => {
-      if (button && message.status === 'recognizing text') button.textContent = `正在识别文字 ${Math.round((message.progress || 0) * 100)}%`;
-    }, { source: imageSource, preprocess: true });
-    group.labelText = result.text;
-    applyOcrFields(group, result.text);
-    group.ocrConfidence = result.confidence;
-    group.ocrLanguage = language;
-    group.ocrEngine = result.engine;
-    group.ocrPreprocess = 'grayscale-contrast';
+      if (message.status !== 'recognizing text') return;
+      const progress = `正在识别文字 ${Math.round((message.progress || 0) * 100)}%`;
+      labelRecognitionProgress.set(group, progress);
+      const status = viewShowsGroup() && $('#ocrProgress');
+      if (status) status.textContent = progress;
+    }, { source, preprocess: true });
+    if (!photoStillInGroup()) return;
     group.ocrAttempted = true;
-    group.ocrDone = !!result.text;
-    group.ocrError = result.text ? null : '没有识别到清晰文字，可换语言重试或手动填写';
-    renderOrganizer();
-    schedulePersistence();
-    showToast(result.text ? '本地 OCR 已完成，请核对原文与作品字段' : '未识别到文字，请检查展签清晰度或识别语言');
+    if (result.text) {
+      group.labelText = result.text;
+      applyOcrFields(group, result.text);
+      group.ocrConfidence = result.confidence;
+      group.ocrLanguage = language;
+      group.ocrEngine = result.engine;
+      group.ocrPreprocess = 'grayscale-contrast';
+      group.ocrDone = true;
+      showToast('本地 OCR 已完成，请核对原文与作品字段');
+    } else {
+      group.ocrError = '没有识别到清晰文字，可调整区域或换语言重试。';
+    }
   } catch (error) {
-    group.ocrDone = false;
-    group.ocrError = `识别失败：${error.message || '语言包或图片处理失败'}，可重试或手动填写`;
-    renderOrganizer();
-    showToast('OCR 未完成，照片仍保留在本地');
+    if (photoStillInGroup()) group.ocrError = `识别失败：${error.message || '语言包或图片处理失败'}，可调整区域后重试。`;
+  } finally {
+    labelRecognitionProgress.delete(group);
+    if (viewShowsGroup()) renderInspector();
+    if (photoStillInGroup()) schedulePersistence();
   }
-}
-
-function requestOcr() {
-  const group = state.groups.find((item) => item.id === state.activeGroupId);
-  const photo = group?.photos.find((item) => item.id === state.activePhotoId);
-  if (!group || !photo) return;
-  if (!photo.labelPoints) {
-    openLabelCorrection();
-    return;
-  }
-  runOcr(group, photo);
 }
 
 function solveLinearSystem(matrix, vector) {
@@ -1870,6 +2011,7 @@ function homographyToSource(destination, source) {
 }
 
 function warpPerspective(image, points) {
+  if (!hasValidCorrectionOrder(points, image)) throw new Error('请按 01 左上、02 右上、03 右下、04 左下重新框选。');
   const sourceWidth = image.naturalWidth;
   const sourceHeight = image.naturalHeight;
   const sourcePoints = points.map((point) => [point.x * sourceWidth / 100, point.y * sourceHeight / 100]);
@@ -1931,7 +2073,7 @@ async function applyCorrection() {
   hideCorrectionLoupe();
   const button = $('#applyCorrection');
   button.disabled = true;
-  $('#processingNote').textContent = '正在逐像素重建作品…';
+  $('#processingNote').textContent = correction.mode === 'label' ? '正在截取展签区域…' : '正在逐像素重建作品…';
   await new Promise((resolve) => setTimeout(resolve, 60));
   if (!correctionDialog.open || state.correction !== correction) return;
   try {
@@ -1941,9 +2083,8 @@ async function applyCorrection() {
       const cropSource = warpPerspective(state.correction.sourceImage, state.correction.points);
       photo.labelPoints = clonePoints(state.correction.points);
       correctionDialog.close();
-      renderOrganizer();
       schedulePersistence();
-      await runOcr(group, photo, cropSource);
+      await runOcr(group, photo, cropSource, correction.language);
       return;
     }
     const mode = state.correction.includeFrame ? 'frame' : 'art';
@@ -2435,7 +2576,6 @@ inspector.addEventListener('click', async (event) => {
   if (event.target.closest('#shareLabelButton')) openShareLabel();
   if (event.target.closest('#splitPhotoButton')) splitActivePhoto();
   if (event.target.closest('#adjustLabelRegion')) openLabelCorrection();
-  if (event.target.closest('#ocrButton')) requestOcr();
 });
 inspector.addEventListener('change', (event) => {
   if (event.target.dataset.tonalField) {
@@ -2490,10 +2630,21 @@ inspector.addEventListener('input', (event) => {
   if (!event.target.dataset.ocrField) return;
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   if (group) {
-    group.metadata[event.target.dataset.ocrField] = event.target.value;
+    const field = event.target.dataset.ocrField;
     group.fieldSources = group.fieldSources || {};
-    group.fieldSources[event.target.dataset.ocrField] = 'manual';
-    if (event.target.dataset.ocrField === 'artist') group.artistTouched = true;
+    if (field === 'artistEn' && !knownAuthor(group.metadata.artist)) {
+      const displayed = labelFieldValues(group.metadata, group.fieldSources).artist;
+      if (displayed) group.metadata.artist = displayed;
+    }
+    applyManualLabelField(group, field, event.target.value);
+    const values = labelFieldValues(group.metadata, group.fieldSources);
+    for (const input of inspector.querySelectorAll('[data-ocr-field]')) {
+      if (input !== event.target) {
+        const value = values[input.dataset.ocrField] ?? '';
+        if (input.value !== value) input.value = value;
+      }
+      if (group.fieldSources[input.dataset.ocrField] !== 'ocr') input.parentElement.querySelector('.field-source')?.remove();
+    }
     schedulePersistence();
   }
 });
@@ -2509,8 +2660,19 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && correctionDialog.matches('[open]:not(:modal)')) correctionDialog.close();
 });
 backupDialog.addEventListener('close', unlockBackground);
-correctionDialog.addEventListener('close', hideCorrectionLoupe);
+correctionDialog.addEventListener('close', finishCornerDrag);
+detailDialog.addEventListener('cancel', (event) => {
+  if (!state.editingLabel) return;
+  event.preventDefault();
+  if (!savingDetailLabel) closeDetailLabelEditor();
+});
+detailDialog.addEventListener('submit', (event) => {
+  if (event.target.id !== 'detailLabelForm') return;
+  event.preventDefault();
+  saveDetailLabel(event.target);
+});
 detailDialog.addEventListener('click', async (event) => {
+  if (savingDetailLabel) return;
   if (event.target === detailDialog) {
     const rect = detailDialog.getBoundingClientRect();
     const outside = event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
@@ -2518,6 +2680,16 @@ detailDialog.addEventListener('click', async (event) => {
       detailDialog.close();
       return;
     }
+  }
+  if (event.target.closest('[data-edit-label]')) {
+    state.editingLabel = true;
+    renderDetail();
+    $('#detail-label-title').focus();
+    return;
+  }
+  if (event.target.closest('[data-cancel-label]')) {
+    closeDetailLabelEditor();
+    return;
   }
   const evidenceButton = event.target.closest('[data-evidence-photo-id]');
   if (evidenceButton) openEvidence(evidenceButton.dataset.evidencePhotoId);
@@ -2568,6 +2740,7 @@ $('#includeFrame').addEventListener('change', (event) => {
   state.correction.includeFrame = event.target.checked;
   const nextMode = state.correction.includeFrame ? 'frame' : 'art';
   state.correction.points = clonePoints(state.correction.frames[nextMode]);
+  setCorrectionOrderHint();
   updateCorrectionPoints();
 });
 $('#resetPoints').addEventListener('click', () => {
@@ -2575,26 +2748,34 @@ $('#resetPoints').addEventListener('click', () => {
   const mode = state.correction.includeFrame ? 'frame' : 'art';
   state.correction.points = clonePoints(state.correction.initialFrames[mode]);
   state.correction.frames[mode] = clonePoints(state.correction.points);
+  if (state.correction.initialStatus) $('#detectionStatus').textContent = state.correction.initialStatus;
+  setCorrectionOrderHint();
   updateCorrectionPoints();
 });
-document.querySelectorAll('.corner-handle').forEach((handle) => handle.addEventListener('pointerdown', (event) => {
+correctionHandles.forEach((handle) => handle.addEventListener('pointerdown', (event) => {
+  if (!event.isPrimary || event.button !== 0 || dragCorner !== null || $('#applyCorrection').disabled) return;
   dragCorner = Number(handle.dataset.corner);
   handle.setPointerCapture(event.pointerId);
+  $('#correctionLoupeCaption').textContent = `3× · ${handle.getAttribute('aria-label')}`;
   updateCorrectionLoupe(event.clientX, event.clientY);
   event.preventDefault();
 }));
 correctionStage.addEventListener('pointermove', (event) => {
-  if (dragCorner === null || !state.correction) return;
+  if (dragCorner === null || !state.correction || !correctionHandles[dragCorner].hasPointerCapture(event.pointerId)) return;
   const rect = correctionStage.getBoundingClientRect();
-  state.correction.points[dragCorner] = {
+  const points = state.correction.points.slice();
+  points[dragCorner] = {
     x: Math.max(0, Math.min(100, (event.clientX - rect.left) / rect.width * 100)),
     y: Math.max(0, Math.min(100, (event.clientY - rect.top) / rect.height * 100)),
   };
+  const valid = hasValidCorrectionOrder(points, state.correction.sourceImage);
+  setCorrectionOrderHint(valid ? null : correctionHandles[dragCorner]);
+  if (!valid) return;
+  state.correction.points = points;
   updateCorrectionPoints();
   updateCorrectionLoupe(event.clientX, event.clientY);
 });
-correctionStage.addEventListener('pointerup', () => { dragCorner = null; hideCorrectionLoupe(); });
-correctionStage.addEventListener('pointercancel', () => { dragCorner = null; hideCorrectionLoupe(); });
+correctionStage.addEventListener('lostpointercapture', finishCornerDrag);
 $('#applyCorrection').addEventListener('click', applyCorrection);
 window.addEventListener('resize', fitCorrectionStage);
 window.addEventListener('resize', queueMasonryLayout);

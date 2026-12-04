@@ -162,19 +162,19 @@
 
   <dialog id="correctionDialog" class="correction-dialog">
     <div class="correction-shell">
-      <header class="correction-header"><div><p class="eyebrow">MANUAL RECTIFICATION<span class="museum-copy"> · LOCAL CANVAS</span></p><h2><span class="museum-copy">暗房校正<span class="title-phrase">，</span></span><span id="correctionTitle" class="title-phrase">把现场照片，还原成作品。</span></h2></div><button class="icon-button light" id="closeCorrection" aria-label="关闭校正"><span class="retro-copy">×</span><span class="museum-copy">← 返回整理工作台</span></button></header>
+      <header class="correction-header"><div><p class="eyebrow"><span id="correctionKicker">MANUAL RECTIFICATION</span><span class="museum-copy"> · LOCAL CANVAS</span></p><h2><span class="museum-copy artwork-correction-heading">暗房校正<span class="title-phrase">，</span></span><span id="correctionTitle" class="title-phrase">把现场照片，还原成作品。</span></h2></div><button class="icon-button light" id="closeCorrection" aria-label="关闭校正"><span class="retro-copy">×</span><span class="museum-copy">← 返回整理工作台</span></button></header>
       <div class="correction-body">
         <div class="correction-canvas-area">
           <div class="correction-stage" id="correctionStage">
             <img id="correctionImage" alt="待校正的作品主体照片">
             <svg id="correctionLines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon id="correctionPolygon" points=""></polygon></svg>
-            <button class="corner-handle" data-corner="0" aria-label="左上角"></button>
-            <button class="corner-handle" data-corner="1" aria-label="右上角"></button>
-            <button class="corner-handle" data-corner="2" aria-label="右下角"></button>
-            <button class="corner-handle" data-corner="3" aria-label="左下角"></button>
+            <button class="corner-handle" type="button" data-corner="0" aria-label="01 左上角">01</button>
+            <button class="corner-handle" type="button" data-corner="1" aria-label="02 右上角">02</button>
+            <button class="corner-handle" type="button" data-corner="2" aria-label="03 右下角">03</button>
+            <button class="corner-handle" type="button" data-corner="3" aria-label="04 左下角">04</button>
           </div>
-          <p class="canvas-hint">拖动四个角点，使边框贴合作品边缘 · 拖动时显示局部放大镜</p>
-          <div class="correction-loupe" id="correctionLoupe" role="img" aria-label="角点局部放大预览" hidden><canvas id="loupeCanvas" width="180" height="180"></canvas><span>3×</span></div>
+          <p class="canvas-hint" id="correctionHint" role="status">按 01 左上、02 右上、03 右下、04 左下对齐边缘</p>
+          <div class="correction-loupe" id="correctionLoupe" role="img" aria-label="角点局部放大预览" hidden><canvas id="loupeCanvas" width="180" height="180"></canvas><span id="correctionLoupeCaption">3×</span></div>
         </div>
         <aside class="correction-panel">
           <p class="panel-kicker" id="correctionWorkId">WORK A–01</p>

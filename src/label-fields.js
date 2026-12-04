@@ -1,3 +1,30 @@
+export const DISPLAY_LABEL_FIELDS = [
+  ['title', '作品名'], ['artist', '作者'], ['year', '年代'], ['medium', '媒介'],
+];
+export const SUPPLEMENTAL_LABEL_FIELDS = [['originalTitle', '原始题名'], ['artistEn', '作者外文名']];
+export const LABEL_FIELDS = [...DISPLAY_LABEL_FIELDS, ...SUPPLEMENTAL_LABEL_FIELDS];
+
+function normalizedName(value) {
+  return String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function distinctLabelName(value, primary) {
+  return normalizedName(value) !== normalizedName(primary) ? String(value ?? '').trim() : '';
+}
+
+export function applyManualLabelField({ metadata, fieldSources }, field, value) {
+  const companion = { title: 'originalTitle', artist: 'artistEn' }[field];
+  // Older versions copied OCR results into both fields.
+  if (companion && fieldSources[companion] !== 'manual' && (
+    fieldSources[companion] === 'ocr' || (metadata[companion] && !distinctLabelName(metadata[companion], metadata[field]))
+  )) {
+    metadata[companion] = '';
+    delete fieldSources[companion];
+  }
+  metadata[field] = value;
+  fieldSources[field] = 'manual';
+}
+
 function meaningfulLines(text) {
   return text.split(/\r?\n/)
     .map((line) => line.replace(/[|_]+/g, ' ').replace(/\s+/g, ' ').trim())
@@ -44,18 +71,10 @@ export function applyOcrFields(group, text) {
   const extracted = extractLabelFields(text);
   group.fieldSources = group.fieldSources || {};
   Object.entries(extracted).forEach(([field, value]) => {
-    const manuallyEdited = field === 'artist' ? group.artistTouched : group.fieldSources[field] === 'manual';
+    const manuallyEdited = group.fieldSources[field] === 'manual' || (field === 'artist' && group.artistTouched);
     if (isEmptyField(group.metadata[field]) && !manuallyEdited) {
       group.metadata[field] = value;
       group.fieldSources[field] = 'ocr';
     }
   });
-  if (extracted.artist && isEmptyField(group.metadata.artistEn) && !group.artistTouched) {
-    group.metadata.artistEn = extracted.artist;
-    group.fieldSources.artistEn = 'ocr';
-  }
-  if (extracted.title && isEmptyField(group.metadata.originalTitle)) {
-    group.metadata.originalTitle = extracted.title;
-    group.fieldSources.originalTitle = 'ocr';
-  }
 }

@@ -2,12 +2,31 @@ export function clonePoints(points) {
   return points.map((point) => ({ ...point }));
 }
 
-export function scalePoints(points, factor) {
-  const center = points.reduce((sum, point) => ({ x: sum.x + point.x / 4, y: sum.y + point.y / 4 }), { x: 0, y: 0 });
-  return points.map((point) => ({
-    x: Math.max(0, Math.min(100, center.x + (point.x - center.x) * factor)),
-    y: Math.max(0, Math.min(100, center.y + (point.y - center.y) * factor)),
-  }));
+export function isOrderedQuad(points, aspectRatio = 1) {
+  if (!Array.isArray(points) || points.length !== 4 || ![...points].every((point) => point && [point.x, point.y].every((value) => (
+    Number.isFinite(value) && value >= 0 && value <= 100
+  )))) return false;
+
+  const edges = points.map((point, index) => {
+    const next = points[(index + 1) % 4];
+    return { x: next.x - point.x, y: next.y - point.y };
+  });
+  // Each turn must stay clockwise and nondegenerate in image coordinates.
+  if (!edges.every((edge, index) => {
+    const next = edges[(index + 1) % 4];
+    return edge.x * next.y - edge.y * next.x > 1;
+  })) return false;
+
+  const rightX = (edges[0].x - edges[2].x) * aspectRatio;
+  const rightY = edges[0].y - edges[2].y;
+  const downX = (edges[1].x - edges[3].x) * aspectRatio;
+  const downY = edges[1].y - edges[3].y;
+  const rightLength = Math.hypot(rightX, rightY);
+  const downLength = Math.hypot(downX, downY);
+  // A cyclic shift can still be convex. Prefer the starting corner that best matches right and down.
+  const upright = rightX / rightLength + downY / downLength;
+  const sideways = downX / downLength - rightY / rightLength;
+  return upright > Math.abs(sideways);
 }
 
 function fullFrame() {
@@ -78,8 +97,125 @@ function estimateQuad(members, width, height, bounds) {
   return valid ? corners : boundsPoints(bounds);
 }
 
+function largestRegion(distances, width, height, threshold) {
+  const visited = new Uint8Array(distances.length);
+  const stack = new Int32Array(distances.length);
+  let largest = [];
+  for (let start = 0; start < distances.length; start += 1) {
+    if (distances[start] <= threshold || visited[start]) continue;
+    let stackSize = 0;
+    stack[stackSize++] = start;
+    visited[start] = 1;
+    const members = [];
+    while (stackSize) {
+      const index = stack[--stackSize];
+      members.push(index);
+      const x = index % width;
+      const y = Math.floor(index / width);
+      const neighbors = [x > 0 ? index - 1 : -1, x < width - 1 ? index + 1 : -1, y > 0 ? index - width : -1, y < height - 1 ? index + width : -1];
+      neighbors.forEach((neighbor) => {
+        if (neighbor >= 0 && distances[neighbor] > threshold && !visited[neighbor]) {
+          visited[neighbor] = 1;
+          stack[stackSize++] = neighbor;
+        }
+      });
+    }
+    if (members.length > largest.length) largest = members;
+  }
+  return largest;
+}
+
+function outlineFromRegion(region, width, height) {
+  if (region.length < width * height * .07) return null;
+  const bounds = { left: width, top: height, right: 0, bottom: 0 };
+  region.forEach((index) => {
+    const x = index % width;
+    const y = Math.floor(index / width);
+    bounds.left = Math.min(bounds.left, x);
+    bounds.right = Math.max(bounds.right, x);
+    bounds.top = Math.min(bounds.top, y);
+    bounds.bottom = Math.max(bounds.bottom, y);
+  });
+  const boundsWidth = bounds.right - bounds.left;
+  const boundsHeight = bounds.bottom - bounds.top;
+  if (boundsWidth < width * .1 || boundsHeight < height * .1) return null;
+  if (boundsWidth > width * .97 && boundsHeight > height * .97) return null;
+  return estimateQuad(region, width, height, bounds);
+}
+
+function median(values) {
+  return values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+}
+
+function edgeContrast({ data, width, height }, x, y, nx, ny, offset, radius) {
+  const indexAt = (shift) => {
+    const px = Math.round(x + nx * shift);
+    const py = Math.round(y + ny * shift);
+    return px < 0 || px >= width || py < 0 || py >= height ? -1 : (py * width + px) * 4;
+  };
+  const outside = indexAt(offset - radius);
+  const inside = indexAt(offset + radius);
+  if (outside < 0 || inside < 0) return 0;
+  return Math.hypot(data[inside] - data[outside], data[inside + 1] - data[outside + 1], data[inside + 2] - data[outside + 2]);
+}
+
+function findEdge(image, start, end, minOffset, maxOffset, radius = 2) {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const length = Math.hypot(dx, dy);
+  const nx = -dy / length;
+  const ny = dx / length;
+  // The median of the middle of each side discounts corner shadows and small patches of texture.
+  let best = { score: -Infinity };
+  for (let offset = minOffset; offset <= maxOffset; offset += 1) {
+    const strength = median(Array.from({ length: 13 }, (_, index) => {
+      const t = (index + 3) / 18;
+      return edgeContrast(image, start.x + dx * t, start.y + dy * t, nx, ny, offset, radius);
+    }));
+    const score = strength - .6 * Math.abs(offset);
+    if (score > best.score) best = { score, strength, offset, x: start.x + nx * offset, y: start.y + ny * offset, dx, dy, length };
+  }
+  return best;
+}
+
+function intersectEdges(edges) {
+  return edges.map((edge, index) => {
+    const prev = edges[(index + 3) % 4];
+    const denominator = prev.dx * edge.dy - prev.dy * edge.dx;
+    const t = ((edge.x - prev.x) * edge.dy - (edge.y - prev.y) * edge.dx) / denominator;
+    return { x: prev.x + t * prev.dx, y: prev.y + t * prev.dy };
+  });
+}
+
+function supportedOutline(image, candidate) {
+  if (!candidate) return null;
+  const normalize = (points) => normalizePoints(points, image.width, image.height);
+  const aspect = image.width / image.height;
+  if (!isOrderedQuad(normalize(candidate), aspect)) return null;
+  const edges = candidate.map((start, index) => findEdge(image, start, candidate[(index + 1) % 4], -4, 4));
+  if (edges.some((edge) => edge.strength < 11)) return null;
+  const outline = intersectEdges(edges);
+  const points = normalize(outline);
+  if (!isOrderedQuad(points, aspect)) return null;
+  // Rank by the weakest side so a strong shadow on one edge cannot dominate the score.
+  return { outline, points, score: Math.min(...edges.map((edge) => edge.score)), edges };
+}
+
+function findInnerOutline(image, outer) {
+  const shortest = Math.min(...outer.edges.map((edge) => edge.length));
+  const minInset = Math.max(3, Math.round(shortest * .015));
+  const maxInset = Math.round(shortest * .18);
+  if (maxInset < minInset) return null;
+  const edges = outer.outline.map((start, index) => findEdge(image, start, outer.outline[(index + 1) % 4], minInset, maxInset, 1));
+  if (edges.some((edge, index) => edge.strength < Math.max(14, outer.edges[index].strength * .18))) return null;
+  const insets = edges.map((edge) => edge.offset);
+  if (Math.max(...insets) > Math.min(...insets) * 3) return null;
+  const points = normalizePoints(intersectEdges(edges), image.width, image.height);
+  return isOrderedQuad(points, image.width / image.height) ? points : null;
+}
+
 export async function detectArtworkFrames(image) {
-  const scale = Math.min(1, 180 / Math.max(image.naturalWidth, image.naturalHeight));
+  const scale = Math.min(1, 280 / Math.max(image.naturalWidth, image.naturalHeight));
   const width = Math.max(32, Math.round(image.naturalWidth * scale));
   const height = Math.max(32, Math.round(image.naturalHeight * scale));
   const canvas = document.createElement('canvas');
@@ -92,67 +228,30 @@ export async function detectArtworkFrames(image) {
   const borderSize = Math.max(2, Math.round(Math.min(width, height) * .05));
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
-      if (x < borderSize || y < borderSize || x >= width - borderSize || y >= height - borderSize) {
-        const index = (y * width + x) * 4;
-        border.push([data[index], data[index + 1], data[index + 2]]);
-      }
+      if (x < borderSize || y < borderSize || x >= width - borderSize || y >= height - borderSize) border.push((y * width + x) * 4);
     }
   }
-  const background = [0, 1, 2].map((channel) => {
-    const values = border.map((pixel) => pixel[channel]).sort((a, b) => a - b);
-    return values[Math.floor(values.length / 2)];
-  });
-  const borderVariation = border.reduce((sum, pixel) => sum + Math.hypot(...pixel.map((value, channel) => value - background[channel])), 0) / border.length;
-  const threshold = Math.max(38, borderVariation + 30);
-  const mask = new Uint8Array(width * height);
-  for (let index = 0; index < width * height; index += 1) {
+  const [red, green, blue] = [0, 1, 2].map((channel) => median(border.map((offset) => data[offset + channel])));
+  const distances = new Float32Array(width * height);
+  for (let index = 0; index < distances.length; index += 1) {
     const offset = index * 4;
-    const distance = Math.hypot(data[offset] - background[0], data[offset + 1] - background[1], data[offset + 2] - background[2]);
-    mask[index] = distance > threshold ? 1 : 0;
+    distances[index] = Math.hypot(data[offset] - red, data[offset + 1] - green, data[offset + 2] - blue);
   }
-  const visited = new Uint8Array(width * height);
-  const stack = new Int32Array(width * height);
-  let largest = [];
-  for (let start = 0; start < mask.length; start += 1) {
-    if (!mask[start] || visited[start]) continue;
-    let stackSize = 0;
-    stack[stackSize++] = start;
-    visited[start] = 1;
-    const members = [];
-    while (stackSize) {
-      const index = stack[--stackSize];
-      members.push(index);
-      const x = index % width;
-      const y = Math.floor(index / width);
-      const neighbors = [x > 0 ? index - 1 : -1, x < width - 1 ? index + 1 : -1, y > 0 ? index - width : -1, y < height - 1 ? index + width : -1];
-      neighbors.forEach((neighbor) => {
-        if (neighbor >= 0 && mask[neighbor] && !visited[neighbor]) {
-          visited[neighbor] = 1;
-          stack[stackSize++] = neighbor;
-        }
-      });
-    }
-    if (members.length > largest.length) largest = members;
-  }
-  const fallback = () => {
+  const variation = median(border.map((offset) => distances[offset / 4]));
+  const raster = { data, width, height };
+  const [strong, soft] = [Math.max(38, variation + 30), Math.max(10, variation + 8)].map((threshold) => (
+    supportedOutline(raster, outlineFromRegion(largestRegion(distances, width, height, threshold), width, height))
+  ));
+  // A pale frame can have weaker contrast than its artwork. Prefer it when the inner edges also match the stronger outline.
+  const softInner = soft && findInnerOutline(raster, soft);
+  const nested = strong && softInner && softInner.every((point, index) => (
+    Math.hypot(point.x - strong.points[index].x, point.y - strong.points[index].y) < 3
+  ));
+  const outer = nested || (soft && (!strong || soft.score > strong.score)) ? soft : strong;
+  if (!outer) {
     const framePoints = fullFrame();
     return { framePoints, artPoints: clonePoints(framePoints), detection: 'fallback' };
-  };
-  if (largest.length < width * height * .07) return fallback();
-  const bounds = { left: width, top: height, right: 0, bottom: 0 };
-  largest.forEach((index) => {
-    const x = index % width;
-    const y = Math.floor(index / width);
-    bounds.left = Math.min(bounds.left, x);
-    bounds.right = Math.max(bounds.right, x);
-    bounds.top = Math.min(bounds.top, y);
-    bounds.bottom = Math.max(bounds.bottom, y);
-  });
-  const boundsWidth = bounds.right - bounds.left;
-  const boundsHeight = bounds.bottom - bounds.top;
-  if (boundsWidth < width * .1 || boundsHeight < height * .1) return fallback();
-  if (boundsWidth > width * .97 && boundsHeight > height * .97) return fallback();
-  const quad = estimateQuad(largest, width, height, bounds);
-  const framePoints = normalizePoints(quad, width, height);
-  return { framePoints, artPoints: scalePoints(framePoints, .96), detection: 'auto' };
+  }
+  const inner = outer === soft ? softInner : findInnerOutline(raster, outer);
+  return { framePoints: outer.points, artPoints: inner || clonePoints(outer.points), detection: 'auto', separateFrame: Boolean(inner) };
 }

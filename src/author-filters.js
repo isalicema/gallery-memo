@@ -13,12 +13,23 @@ export function knownAuthor(value) {
   return typeof value === 'string' && value.trim() && !unknownAuthors.has(normalizeAuthor(value));
 }
 
+export function primaryAuthor({ artist, artistEn, fieldSources }) {
+  if (knownAuthor(artist)) return artist.trim();
+  return fieldSources?.artist !== 'manual' && knownAuthor(artistEn) ? artistEn.trim() : '';
+}
+
+export function alternateAuthor({ artistEn, fieldSources }) {
+  return fieldSources?.artistEn !== 'ocr' && knownAuthor(artistEn) ? artistEn.trim() : '';
+}
+
 const demoByName = new Map(demoAuthors.flatMap((author) => author.names.map((name) => [normalizeAuthor(name), author])));
 
 export function rankAuthors(works) {
   const translations = new Map();
-  for (const { artist, artistEn } of works) {
-    if (!knownAuthor(artist) || !knownAuthor(artistEn)) continue;
+  for (const work of works) {
+    const artist = primaryAuthor(work);
+    const artistEn = alternateAuthor(work);
+    if (!artist || !artistEn) continue;
     const primary = normalizeAuthor(artist);
     const alternate = normalizeAuthor(artistEn);
     if (primary === alternate) continue;
@@ -29,14 +40,15 @@ export function rankAuthors(works) {
   const authors = new Map();
   const byWork = new Map();
   for (const work of works) {
-    const names = [work.artist, work.artistEn].filter(knownAuthor).map((name) => name.trim());
-    if (!names.length) continue;
-    const [primary, alternate] = names.map(normalizeAuthor);
+    const name = primaryAuthor(work);
+    if (!name) continue;
+    const primary = normalizeAuthor(name);
+    const alternate = normalizeAuthor(alternateAuthor(work));
     const demo = demoByName.get(primary) || demoByName.get(alternate);
     const translationsForName = translations.get(primary);
     const translated = translationsForName?.size === 1 ? [...translationsForName][0] : primary;
     const id = demo?.id || `artist:${alternate && alternate !== primary ? alternate : translated}`;
-    const label = demo?.label || names[0];
+    const label = demo?.label || name;
     const entry = authors.get(id) || { id, label, count: 0 };
     if (/\p{Script=Han}/u.test(label)) entry.label = label;
     entry.count += 1;

@@ -352,8 +352,12 @@ h1, h2, h3, p { margin-top: 0; }
 .ocr-symbol { color: var(--accent); font-family: var(--serif); font-size: 25px; line-height: 1; }
 .ocr-intro strong { display: block; margin-bottom: 4px; font-size: 10px; font-weight: 500; }
 .ocr-intro p { margin: 0; color: var(--ink-faint); font-size: 8px; line-height: 1.6; }
-.ocr-button { width: 100%; margin-top: 11px; }
+.ocr-button { width: 100%; }
 .ocr-fields { display: grid; gap: 9px; }
+.label-fields-hint { margin: 0 0 3px; color: var(--ink-soft); font-size: 11px; line-height: 1.5; }
+.label-supplement { margin-top: 4px; border-top: 1px solid var(--line); }
+.label-supplement summary { padding: 8px 0; color: var(--ink-soft); font-size: 12px; cursor: pointer; }
+.label-supplement > .ocr-fields { padding-bottom: 6px; }
 .ocr-field label { display: block; margin-bottom: 4px; color: var(--ink-faint); font-size: 8px; }
 .ocr-field input { width: 100%; padding: 5px 0; border: 0; border-bottom: 1px solid var(--line); outline: 0; background: transparent; font-family: var(--serif); font-size: 12px; }
 .field-source { margin-left: 7px; padding: 2px 4px; color: #6c7c6d; background: #e3e8df; font-size: 7px; font-weight: 400; }
@@ -363,7 +367,9 @@ h1, h2, h3, p { margin-top: 0; }
 .ocr-raw { margin-bottom: 13px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .ocr-raw > label { display: block; margin-bottom: 6px; color: var(--ink-faint); font-size: 8px; }
 .ocr-raw textarea { width: 100%; resize: vertical; padding: 8px; border: 1px solid var(--line); color: var(--ink); background: #f8f6f0; font-family: var(--mono); font-size: 9px; line-height: 1.7; }
-.ocr-actions { display: flex; gap: 13px; }
+.ocr-actions { display: grid; justify-items: start; gap: 8px; }
+.ocr-actions .text-button { min-height: 32px; }
+.ocr-actions > p { margin: 0; }
 .ocr-error { margin: 10px 0; color: var(--accent-dark); font-size: 9px; line-height: 1.6; }
 .ocr-source { margin: 10px 0 0; color: #6c7c6d; font-size: 8px; }
 .organizer-bottom-bar { position: static; margin-top: 18px; padding: 16px 0 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; border-top: 1px solid var(--line); background: transparent; }
@@ -396,7 +402,16 @@ dialog::backdrop { background: rgba(15,23,19,.76); backdrop-filter: blur(7px); }
 .metadata-list div { display: grid; grid-template-columns: 75px 1fr; gap: 12px; padding: 11px 0; border-bottom: 1px solid #e5e1d8; font-size: 10px; line-height: 1.6; }
 .metadata-list dt { color: var(--ink-faint); }
 .metadata-list dd { margin: 0; }
-.source-badge { display: inline-flex; align-items: center; gap: 6px; margin-top: 19px; padding: 7px 9px; color: #526452; background: #e5e9e1; font-size: 8px; }
+.detail-label-footer { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.detail-label-footer p { margin: 0; color: var(--ink-soft); font-size: 11px; }
+.detail-label-footer .text-button { min-height: 36px; margin-inline-start: auto; color: var(--ink); white-space: nowrap; }
+.detail-label-editor { margin: 22px 0 0; padding-top: 18px; border-top: 1px solid var(--line); }
+.detail-label-editor fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.detail-label-editor .ocr-field label, .detail-label-editor .ocr-raw > label { color: var(--ink-soft); font-size: 12px; }
+.detail-label-editor .ocr-field input, .detail-label-editor textarea { font-size: 16px; }
+.detail-label-editor .ocr-raw { margin: 18px 0; }
+.detail-label-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.source-badge { display: inline-flex; align-items: center; gap: 6px; padding: 7px 9px; color: #526452; background: #e5e9e1; font-size: 8px; white-space: nowrap; }
 .detail-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 25px; }
 .detail-actions .button { min-width: 0; min-height: 40px; padding: 0 12px; font-size: 10px; white-space: nowrap; }
 .detail-primary-action, .detail-edit-action { grid-row: 1; }
@@ -492,10 +507,11 @@ dialog::backdrop { background: rgba(15,23,19,.76); backdrop-filter: blur(7px); }
 .correction-stage > img { width: 100%; height: 100%; object-fit: fill; user-select: none; pointer-events: none; }
 .correction-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .correction-stage polygon { fill: rgba(201,85,55,.07); stroke: #e97b58; stroke-width: .35; vector-effect: non-scaling-stroke; }
-.corner-handle { position: absolute; z-index: 2; width: 25px; height: 25px; padding: 0; border: 1px solid #f4c2a8; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 5px rgba(201,85,55,.18); transform: translate(-50%,-50%); cursor: grab; touch-action: none; }
-.corner-handle::after { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: #fff2df; }
-.corner-handle:active { cursor: grabbing; box-shadow: 0 0 0 9px rgba(201,85,55,.22); }
-.canvas-hint { margin: 17px 0 0; color: #78887e; font-size: 9px; letter-spacing: .05em; }
+.corner-handle { position: absolute; z-index: 2; width: 28px; height: 28px; padding: 0; border: 1px solid #f4c2a8; border-radius: 50%; background: #8b3627; color: #fff2df; box-shadow: 0 0 0 5px rgba(201,85,55,.18); font: 600 10px/1 var(--mono); transform: translate(-50%,-50%); cursor: grab; touch-action: none; }
+.corner-handle:active { z-index: 3; cursor: grabbing; box-shadow: 0 0 0 9px rgba(201,85,55,.22); }
+.corner-handle.is-order-blocked { outline: 2px solid #ffd0a4; outline-offset: 3px; }
+.canvas-hint { margin: 17px 0 0; color: #a0afa6; font-size: 11px; letter-spacing: .03em; text-align: center; }
+.canvas-hint.is-order-blocked { color: #ffd0a4; }
 .correction-loupe { position: fixed; z-index: 50; width: 180px; height: 180px; border: 2px solid #f0b08f; border-radius: 50%; overflow: hidden; background: #17211d; box-shadow: 0 12px 42px rgba(0,0,0,.42), 0 0 0 6px rgba(201,85,55,.18); pointer-events: none; animation: loupe-in .16s ease-out; }
 .correction-loupe canvas { width: 100%; height: 100%; }
 .correction-loupe::before, .correction-loupe::after { content: ""; position: absolute; z-index: 2; background: rgba(255,241,222,.8); pointer-events: none; }
