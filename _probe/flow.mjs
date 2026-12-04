@@ -9,6 +9,7 @@ import { checkBoundaryDetection } from './boundary-detection.mjs';
 import { probePersistenceRecovery } from './persistence-recovery.mjs';
 import { probeStorageMaintenance } from './storage-maintenance.mjs';
 import { probeThemes } from './themes.mjs';
+import { probeLanguages } from './languages.mjs';
 
 const SHOTS = fileURLToPath(new URL('../shots/', import.meta.url));
 const BASE = process.argv[2] || 'http://127.0.0.1:4174';
@@ -91,7 +92,7 @@ pass('完整备份 ZIP 包含版本化元数据与图片资产');
 
 await page.locator('[data-work-id="W-003"]').click();
 await page.locator('#detailDialog').waitFor({ state: 'visible' });
-const numberTopBefore = await page.locator('.detail-visual-number').evaluate((element) => element.getBoundingClientRect().top);
+const artworkTopBefore = await page.locator('.detail-artboard > img').evaluate((element) => element.getBoundingClientRect().top);
 const desktopDetailBox = await page.locator('.detail-visual').boundingBox();
 await page.mouse.move(desktopDetailBox.x + desktopDetailBox.width / 2, desktopDetailBox.y + Math.min(300, desktopDetailBox.height / 2));
 const desktopBackgroundScroll = await page.evaluate(() => window.scrollY);
@@ -99,34 +100,31 @@ await page.mouse.wheel(0, 500);
 await page.waitForTimeout(250);
 assert.ok(await page.locator('.detail-main').evaluate((element) => element.scrollTop > 0));
 assert.equal(await page.evaluate(() => window.scrollY), desktopBackgroundScroll);
-assert.ok(await page.locator('.detail-visual-number').evaluate((element) => element.getBoundingClientRect().top) < numberTopBefore);
+assert.ok(await page.locator('.detail-artboard > img').evaluate((element) => element.getBoundingClientRect().top) < artworkTopBefore);
 await page.locator('.detail-main').evaluate((element) => { element.scrollTop = element.scrollHeight; });
 await page.waitForTimeout(200);
 const bottomMetrics = await page.evaluate(() => {
   const main = document.querySelector('.detail-main');
   const visual = document.querySelector('.detail-visual').getBoundingClientRect();
   const image = document.querySelector('.detail-artboard > img').getBoundingClientRect();
-  const number = document.querySelector('.detail-visual-number').getBoundingClientRect();
   return {
     horizontalOverflow: main.scrollWidth - main.clientWidth,
     imageBottom: image.bottom,
-    numberTop: number.top,
-    numberBottom: number.bottom,
     visualBottom: visual.bottom,
     mainBottom: main.getBoundingClientRect().bottom,
   };
 });
 assert.ok(bottomMetrics.horizontalOverflow <= 1);
-assert.ok(bottomMetrics.imageBottom <= bottomMetrics.numberTop);
-assert.ok(bottomMetrics.numberBottom < bottomMetrics.visualBottom);
-assert.ok(bottomMetrics.visualBottom - bottomMetrics.imageBottom >= 70);
+assert.ok(bottomMetrics.imageBottom <= bottomMetrics.visualBottom);
+assert.equal(await page.locator('.detail-visual-number').isVisible(), false);
 assert.ok(Math.abs(bottomMetrics.visualBottom - bottomMetrics.mainBottom) <= 2);
 await page.screenshot({ path: join(SHOTS, 'desktop-09-portrait-scroll.png') });
 await page.locator('[data-detail-close]').first().click();
 await page.locator('[data-work-id="W-001"]').click();
 await page.locator('#detailDialog').waitFor({ state: 'visible' });
 await page.locator('[data-detail-tab="evidence"]').click();
-assert.ok(await page.locator('.evidence-item').count() >= 1);
+assert.equal(await page.locator('.evidence-item').count(), 0);
+assert.ok(await page.locator('.detail-evidence-empty').isVisible());
 const actionLayout = await page.locator('.detail-actions button').evaluateAll((buttons) => buttons.map((button) => ({ top: button.getBoundingClientRect().top, border: getComputedStyle(button).borderTopWidth })));
 if (actionLayout.length === 3) assert.ok(Math.abs(actionLayout[0].top - actionLayout[1].top) <= 1);
 assert.ok(actionLayout.at(-1).top > actionLayout[0].top);
@@ -154,7 +152,10 @@ assert.equal(await page.locator('.evidence-photo').count(), 9);
 await page.waitForTimeout(2700);
 await page.screenshot({ path: join(SHOTS, 'desktop-03-organizer.png'), fullPage: true });
 pass('演示批次按时间形成 4 组、9 张照片');
-await page.locator('[data-photo-id="A–03-P1"]').click({ button: 'right' });
+const contextPhoto = page.locator('[data-photo-id="A–03-P1"]');
+await contextPhoto.scrollIntoViewIfNeeded();
+await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+await contextPhoto.click({ button: 'right' });
 await page.locator('#photoContextMenu').waitFor({ state: 'visible' });
 assert.equal(await page.locator('[data-photo-action="share"]').isDisabled(), true);
 await page.locator('[data-photo-action="correct"]').click();
@@ -492,6 +493,11 @@ const completeBackupPath = join(SHOTS, 'gallery-memo-complete-test.zip');
 await completeBackup.saveAs(completeBackupPath);
 await page.locator('.library-header [data-action="organizer"]').click();
 await page.locator('.work-group').first().waitFor({ state: 'visible' });
+await page.evaluate(async () => {
+  // Treat the three generated test captures as supplied originals for the evidence flow.
+  const { state } = await import('./gallery-memo.js');
+  for (const photo of state.groups.find((group) => group.id === 'A–01').photos) photo.originalSrc = photo.src;
+});
 assert.equal(await page.locator('.organizer-bottom-bar').evaluate((element) => getComputedStyle(element).position), 'static');
 await page.locator('#saveWorksButton').click();
 await page.locator('#saveReview').waitFor({ state: 'visible' });
@@ -553,6 +559,11 @@ await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
 await page.waitForTimeout(2800);
 await page.screenshot({ path: join(SHOTS, 'desktop-06-library-after-save.png'), fullPage: true });
 pass('校正作品入库后保留干净主体与三张现场证据');
+const evidenceDownload = page.waitForEvent('download');
+await page.locator('#exportButton').click();
+const evidenceBackup = await evidenceDownload;
+const evidenceBackupPath = join(SHOTS, 'gallery-memo-evidence-test.zip');
+await evidenceBackup.saveAs(evidenceBackupPath);
 
 await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
 await page.reload({ waitUntil: 'networkidle' });
@@ -842,6 +853,7 @@ await closePage(longPage);
 const mobile = await makePage({ width: 390, height: 844 }, true);
 assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
 await mobile.locator('[data-density="2"]').click();
+await mobile.locator('.artwork-card img').evaluateAll((images) => images.forEach((image) => { image.loading = 'eager'; }));
 await mobile.waitForFunction(() => [...document.querySelectorAll('.artwork-card')].every((card) => card.style.getPropertyValue('--row-span')));
 assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
 await mobile.waitForTimeout(700);
@@ -862,13 +874,22 @@ assert.ok(await mobile.locator('.detail-main').evaluate((element) => element.scr
 assert.equal(await mobile.evaluate(() => window.scrollY), backgroundScroll);
 await mobile.screenshot({ path: join(SHOTS, 'mobile-04-detail-scroll.png') });
 await mobile.locator('[data-detail-tab="evidence"]').click();
+assert.ok(await mobile.locator('.detail-evidence-empty').isVisible());
+await mobile.locator('[data-detail-close]').first().click();
+await mobile.locator('#backupInput').setInputFiles(evidenceBackupPath);
+await mobile.locator('#confirmBackup').click();
+await mobile.locator('#backupDialog').waitFor({ state: 'hidden' });
+await mobile.locator('[data-work-id="W-007"]').click();
+await mobile.locator('[data-detail-tab="evidence"]').click();
 await mobile.locator('[data-evidence-photo-id]').first().click();
 await mobile.locator('#evidenceDialog').waitFor({ state: 'visible' });
 assert.equal(await mobile.locator('#evidenceViewerImage').isVisible(), true);
-assert.match(await mobile.locator('#evidenceSourceNote').textContent(), /演示作品图/);
+assert.match(await mobile.locator('#evidenceSourceNote').textContent(), /未经处理的真实输入照片/);
 await mobile.screenshot({ path: join(SHOTS, 'mobile-07-evidence.png') });
 await mobile.locator('[data-evidence-close]').click();
 await mobile.locator('#detailDialog').waitFor({ state: 'visible' });
+await mobile.locator('[data-detail-close]').first().click();
+await mobile.locator('[data-work-id="W-003"]').click();
 await mobile.locator('[data-detail-tab="work"]').click();
 await mobile.locator('.detail-primary-action').click();
 await mobile.waitForFunction(() => {
@@ -882,9 +903,12 @@ await mobile.locator('.zen-exit').click();
 await mobile.locator('[data-detail-close]').first().click();
 await mobile.waitForFunction(() => !document.documentElement.classList.contains('modal-open'));
 assert.equal(await mobile.locator('html.modal-open').count(), 0);
-pass('手机详情在前景滚动且背景保持锁定，复古全屏欣赏显示作品');
+pass('手机详情在前景滚动且背景保持锁定，全屏欣赏显示作品');
 await mobile.locator('.library-header [data-action="organizer"]').click();
 await mobile.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });
+await mobile.locator('#demoResetButton').click();
+await mobile.locator('#demoResetButton:enabled').waitFor();
+await mobile.locator('[data-photo-id="A–01-P1"]').scrollIntoViewIfNeeded();
 assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
 await mobile.screenshot({ path: join(SHOTS, 'mobile-02-organizer.png'), fullPage: true });
 const touchPhotoBounds = await mobile.locator('[data-photo-id="A–01-P1"]').boundingBox();
@@ -1148,6 +1172,7 @@ await closePage(visualPage);
 await probePersistenceRecovery({ browser, base: BASE, watch, pass });
 await probeStorageMaintenance({ browser, base: BASE, watch, pass });
 await probeThemes({ browser, base: BASE, watch, pass });
+await probeLanguages({ browser, base: BASE, watch, pass });
 
 assert.deepEqual(errors, []);
 pass('全流程无浏览器脚本错误');

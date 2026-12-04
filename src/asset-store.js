@@ -1,3 +1,4 @@
+import { CopyError, message } from './locale.js';
 import { deleteFallbackAsset, getFallbackAsset, listFallbackAssets, putFallbackAsset } from './database.js';
 
 export class AssetStore {
@@ -47,7 +48,7 @@ export class AssetStore {
       if (file.size) return file;
     } catch {}
     const record = await getFallbackAsset(id);
-    if (!record?.blob) throw new Error(`图片资产缺失：${id}`);
+    if (!record?.blob) throw new CopyError(message("图片资产缺失：{0}", id));
     return record.blob;
   }
 

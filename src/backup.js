@@ -1,3 +1,4 @@
+import { CopyError, message } from './locale.js';
 import { strFromU8, strToU8, unzipSync, zipSync } from '../vendor/fflate/esm/browser.js';
 import { isAssetKey, referencedAssetIds } from './asset-references.js';
 import { AssetStore } from './asset-store.js';
@@ -76,7 +77,7 @@ async function collectAssets(value, assets, sources, signal, onProgress) {
     if (!value[assetKey] && sources.has(source)) value[assetKey] = sources.get(source);
     if (!value[assetKey]) {
       const response = await fetch(source);
-      if (!response.ok) throw new Error(`无法读取备份图片：${response.status}`);
+      if (!response.ok) throw new CopyError(message("无法读取备份图片：{0}", response.status));
       const blob = await response.blob();
       const id = crypto.randomUUID();
       value[assetKey] = id;
@@ -154,11 +155,11 @@ export async function createBackup(state, { signal, onProgress } = {}) {
 
 function parseJson(entries, path) {
   const bytes = entries[`${ROOT}${path}`];
-  if (!bytes) throw new Error(`备份缺少 ${path}`);
+  if (!bytes) throw new CopyError(message("备份缺少 {0}", path));
   try {
     return JSON.parse(strFromU8(bytes));
   } catch (error) {
-    throw new Error(`${path} 无法解析`);
+    throw new CopyError(message("{0} 无法解析", path));
   }
 }
 
@@ -166,17 +167,17 @@ function validatePaths(entries) {
   for (const path of Object.keys(entries)) {
     const segments = path.replaceAll('\\', '/').split('/');
     if (!path.startsWith(ROOT) || path.startsWith('/') || segments.includes('..')) {
-      throw new Error('备份包含不安全的文件路径');
+      throw new CopyError('备份包含不安全的文件路径');
     }
   }
 }
 
 function validateRecords(records, label) {
-  if (!Array.isArray(records)) throw new Error(`${label} 数据格式错误`);
+  if (!Array.isArray(records)) throw new CopyError(message("{0} 数据格式错误", label));
   const ids = new Set();
   for (const record of records) {
     if (!record || typeof record.id !== 'string' || !record.id || ids.has(record.id)) {
-      throw new Error(`${label} 存在缺失或重复 ID`);
+      throw new CopyError(message("{0} 存在缺失或重复 ID", label));
     }
     ids.add(record.id);
   }
@@ -188,12 +189,12 @@ export async function readBackup(file, { signal, onProgress } = {}) {
   try {
     entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
   } catch (error) {
-    throw new Error('无法读取 ZIP，备份文件可能已损坏');
+    throw new CopyError('无法读取 ZIP，备份文件可能已损坏');
   }
   validatePaths(entries);
   const manifest = parseJson(entries, 'manifest.json');
-  if (manifest.format !== FORMAT) throw new Error('这不是看展备忘录的完整备份');
-  if (manifest.version !== VERSION) throw new Error(`不兼容的备份版本：${manifest.version}`);
+  if (manifest.format !== FORMAT) throw new CopyError('这不是看展备忘录的完整备份');
+  if (manifest.version !== VERSION) throw new CopyError(message("不兼容的备份版本：{0}", manifest.version));
   const snapshot = {
     works: parseJson(entries, 'works.json'),
     groups: parseJson(entries, 'groups.json'),
@@ -201,23 +202,23 @@ export async function readBackup(file, { signal, onProgress } = {}) {
   };
   validateRecords(snapshot.works, '作品');
   validateRecords(snapshot.groups, '分组');
-  if (!Array.isArray(manifest.assets)) throw new Error('资产清单格式错误');
+  if (!Array.isArray(manifest.assets)) throw new CopyError('资产清单格式错误');
   const ids = new Set();
   const assets = new Map();
   let totalBytes = 0;
   for (const record of manifest.assets) {
     checkAbort(signal);
     if (!record || typeof record.id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(record.id) || ids.has(record.id)) {
-      throw new Error('资产清单存在无效或重复 ID');
+      throw new CopyError('资产清单存在无效或重复 ID');
     }
     const bytes = entries[`${ROOT}${record.path}`];
-    if (!bytes) throw new Error(`备份缺少图片资产：${record.id}`);
+    if (!bytes) throw new CopyError(message("备份缺少图片资产：{0}", record.id));
     const legacyPath = `assets/${record.id}`;
     const portablePath = `assets/${record.id}.${assetExtension(record.mimeType, bytes)}`;
-    if (record.path !== legacyPath && record.path !== portablePath) throw new Error('资产路径或扩展名不符合备份规范');
-    if (bytes.byteLength !== record.byteSize) throw new Error(`图片大小校验失败：${record.id}`);
+    if (record.path !== legacyPath && record.path !== portablePath) throw new CopyError('资产路径或扩展名不符合备份规范');
+    if (bytes.byteLength !== record.byteSize) throw new CopyError(message("图片大小校验失败：{0}", record.id));
     const hash = await sha256(bytes);
-    if (hash !== record.sha256) throw new Error(`图片完整性校验失败：${record.id}`);
+    if (hash !== record.sha256) throw new CopyError(message("图片完整性校验失败：{0}", record.id));
     ids.add(record.id);
     assets.set(record.id, { bytes, mimeType: record.mimeType });
     totalBytes += bytes.byteLength;
@@ -225,10 +226,10 @@ export async function readBackup(file, { signal, onProgress } = {}) {
   }
   if (manifest.workCount !== snapshot.works.length || manifest.groupCount !== snapshot.groups.length
     || manifest.assetCount !== assets.size || manifest.totalBytes !== totalBytes) {
-    throw new Error('备份清单数量或总字节数不一致');
+    throw new CopyError('备份清单数量或总字节数不一致');
   }
   for (const id of referencedAssetIds(snapshot)) {
-    if (!assets.has(id)) throw new Error(`作品引用了缺失图片：${id}`);
+    if (!assets.has(id)) throw new CopyError(message("作品引用了缺失图片：{0}", id));
   }
   return { manifest, snapshot, assets };
 }
@@ -239,7 +240,7 @@ function remapAssets(value, idMap) {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => {
     if (isAssetKey(key) && typeof item === 'string') {
       const id = idMap.get(item);
-      if (!id) throw new Error(`无法映射图片资产：${item}`);
+      if (!id) throw new CopyError(message("无法映射图片资产：{0}", item));
       return [key, id];
     }
     return [key, remapAssets(item, idMap)];

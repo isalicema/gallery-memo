@@ -190,6 +190,7 @@ export async function probePersistenceRecovery({ browser, base, watch, pass }) {
     assert.equal(retry.fallbackSize, originalSize);
     await reader.reload({ waitUntil: 'networkidle' });
     await reader.waitForFunction(() => document.querySelector('[data-work-id="new-work"] img')?.naturalWidth > 0);
+    assert.equal(await reader.locator('[data-work-id="new-work"] .artwork-title').textContent(), '未命名作品');
     const committed = await readStorage(reader);
     assert.deepEqual(committed.pending, []);
     assert.equal(committed.fallback.length, 3);

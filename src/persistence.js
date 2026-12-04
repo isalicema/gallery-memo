@@ -1,3 +1,4 @@
+import { CopyError, message } from './locale.js';
 import { forgetPendingAssets, listPendingAssets, markPendingAssets, readSnapshot, writeSnapshot } from './database.js';
 import { AssetStore } from './asset-store.js';
 
@@ -144,7 +145,7 @@ function prepareSave(snapshot) {
       id = crypto.randomUUID();
       assets.set(id, async () => {
         const response = await fetch(source);
-        if (!response.ok) throw new Error(`无法读取图片：${response.status}`);
+        if (!response.ok) throw new CopyError(message("无法读取图片：{0}", response.status));
         return response.blob();
       });
     }
@@ -166,7 +167,7 @@ async function commitSnapshot({ snapshot, assets, sources = new Map(), hydrate =
       const blob = await readBlob();
       await assetStore.write(id, blob);
       const saved = await assetStore.read(id);
-      if (!blob.size || saved.size !== blob.size) throw new Error('图片写入不完整');
+      if (!blob.size || saved.size !== blob.size) throw new CopyError('图片写入不完整');
       onProgress?.(++index, ids.length);
     }
     signal?.throwIfAborted();

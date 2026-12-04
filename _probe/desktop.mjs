@@ -52,7 +52,7 @@ async function launchInstalledApp() {
     commands.send('PWA.launch', { manifestId }),
   ]);
   await turnOffHttpCache(page);
-  await page.locator('#libraryTitle').waitFor();
+  await page.locator('.artwork-card').first().waitFor();
   assert.equal(await page.evaluate(() => matchMedia('(display-mode: standalone)').matches), true);
   return page;
 }
@@ -71,6 +71,9 @@ try {
   await setup.goto(desktop);
   await setup.waitForFunction(() => Boolean(navigator.serviceWorker.controller), { timeout: 60000 });
   assert.deepEqual((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors, []);
+  const manifest = await setup.evaluate(async () => (await fetch('./manifest.webmanifest')).json());
+  assert.equal(manifest.id ?? manifest.start_url, './');
+  assert.equal(manifest.start_url, './');
   const { appId } = await cdp.send('Page.getAppId');
   commands = await context.browser()?.newBrowserCDPSession() || cdp;
   await commands.send('PWA.install', { manifestId: appId, installUrlOrBundleUrl: desktop });
@@ -79,6 +82,9 @@ try {
   await commands.send('PWA.changeAppUserSettings', { manifestId, displayMode: 'standalone' });
   const onlineApp = await launchInstalledApp();
   assert.equal(await onlineApp.locator('.artwork-card').count(), 6);
+  assert.equal(await onlineApp.locator('html').getAttribute('lang'), 'zh-CN');
+  await onlineApp.locator('.sidebar .language-switch').click();
+  assert.equal(await onlineApp.locator('html').getAttribute('lang'), 'en');
   await onlineApp.close();
   console.log('PASS Chrome 可安装，系统以独立应用窗口打开');
 
@@ -86,6 +92,13 @@ try {
   const app = await launchInstalledApp();
   assert.equal(await app.evaluate(() => navigator.onLine), false);
   assert.equal(await app.locator('.artwork-card').count(), 6);
+  assert.equal(await app.locator('html').getAttribute('lang'), 'en');
+  assert.match(await app.locator('#libraryTitle').textContent(), /^Collection/);
+  assert.deepEqual(await app.evaluate(async () => {
+    const cacheNames = await caches.keys();
+    const cache = await caches.open(cacheNames.find((name) => name.startsWith('gallery-memo-app:')));
+    return Promise.all(['./src/locale.js', './src/locale-en.js'].map(async (file) => Boolean(await cache.match(new URL(file, location.href)))));
+  }), [true, true]);
   await app.locator('#backupInput').setInputFiles(backup);
   await app.locator('#confirmBackup').click();
   await app.locator('#backupDialog').waitFor({ state: 'hidden' });
@@ -101,7 +114,7 @@ try {
   });
   assert.deepEqual(restored, { originalHash, corrected: true });
   await app.locator('.detail-topbar [data-detail-close]').click();
-  await app.locator('#themeToggle').click();
+  assert.equal(await app.locator('html').getAttribute('lang'), 'en');
   await app.waitForFunction(() => document.querySelector('.artwork-card img')?.naturalWidth > 0);
   await app.evaluate(async () => {
     window.scrollTo(0, 0);
@@ -109,17 +122,17 @@ try {
     await new Promise((settled) => requestAnimationFrame(() => requestAnimationFrame(settled)));
   });
   await app.screenshot({ path: join(SHOTS, 'installed-desktop-offline-library.png'), animations: 'disabled' });
-  console.log('PASS 断网重开应用，恢复开发预览 ZIP，原片哈希和校正状态一致');
+  console.log('PASS 断网重开应用保留英语，恢复旧版 ZIP，原片哈希和校正状态一致');
 
   await app.locator('.main-nav [data-action="organizer"]').click();
   await app.locator('[data-photo-id="A–01-P3"]').click();
   await app.locator('#ocrLanguage').selectOption('eng');
-  await app.getByRole('button', { name: '框选展签区域' }).click();
-  await app.getByRole('button', { name: /识别此区域/ }).click();
+  await app.getByRole('button', { name: 'Select label area' }).click();
+  await app.getByRole('button', { name: /Read this area/ }).click();
   await app.locator('#ocrRawText').waitFor({ timeout: 120000 });
   assert.match(await app.locator('#ocrRawText').inputValue(), /Claude Monet|Water Lilies/i);
   await app.locator('#fileInput').setInputFiles(ORIGINAL);
-  await app.locator('#batchSummary').filter({ hasText: '1 张照片 → 1 件作品' }).waitFor();
+  await app.locator('#batchSummary').filter({ hasText: '1 photo → 1 work' }).waitFor();
   const imported = await app.evaluate(async () => {
     const { state } = await import('./gallery-memo.js');
     return state.groups[0].photos[0].thumbnailSource;

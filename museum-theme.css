@@ -183,7 +183,7 @@ html[data-theme="museum"] {
   & .button-small { min-height: 34px; padding-inline: 12px; font-size: 12px; }
   & .button-primary, & .button-accent { color: var(--mm-dark-ink); background: var(--mm-curator-grad); }
   & .button-primary:hover:not(:disabled), & .button-accent:hover:not(:disabled) { background: var(--mm-dark-surface); }
-  & .button-primary > span, & .button-accent > span { color: var(--mm-lemon); }
+  & .button-primary > span:not([data-copy]), & .button-accent > span:not([data-copy]) { color: var(--mm-lemon); }
   & .button-quiet, & .button-outline { color: var(--ink); background: var(--mm-surface); border-color: var(--line-dark); }
   & .button-quiet:hover:not(:disabled), & .button-outline:hover:not(:disabled) { color: var(--ink); background: var(--card); border-color: var(--ink); }
   & .text-button { color: var(--ink-soft); font-size: 12px; }
@@ -194,6 +194,22 @@ html[data-theme="museum"] {
   }
   & .eyebrow::before { content: ""; flex: 0 0 14px; height: 2px; background: var(--mm-lemon); }
   & .main-content { margin-left: 0; }
+  & .app-footer {
+    padding: 0 var(--page-gutter) 18px;
+    color: var(--ink-soft);
+    font: 400 12px/1.5 var(--sans);
+    text-align: center;
+  }
+  & .app-footer a {
+    display: inline-block;
+    padding-block: 7px;
+    color: inherit;
+    text-decoration-color: var(--line-dark);
+    text-underline-offset: 3px;
+  }
+  & .app-footer a:hover { color: var(--ink); text-decoration-color: currentColor; }
+  & .app-footer a:focus-visible { outline: 2px solid var(--mm-sage-ink); outline-offset: 3px; }
+  & .correction-dialog:modal .app-footer { display: none; }
   & .view { width: min(100%, var(--wrap)); padding: 46px var(--page-gutter) 56px; }
   & :is(.library-header, .organizer-header) { align-items: flex-end; gap: 24px; }
   & :is(.library-header h1, .organizer-header h1, .correction-header h2) {
@@ -230,8 +246,7 @@ html[data-theme="museum"] {
     content: ""; position: absolute; inset: auto 0 0; height: 2px; background: var(--mm-lemon);
   }
   & .density-control button { display: flex; align-items: center; gap: 6px; }
-  & .density-control button::before { content: "三列"; order: 1; font-size: 12px; }
-  & .density-control button[data-density="2"]::before { content: "两列"; }
+  & .density-label { font-size: 12px; }
   & .grid-three { background: repeating-linear-gradient(to right, currentColor 0 3px, transparent 3px 5px); }
   & .grid-two { background: repeating-linear-gradient(to right, currentColor 0 5px, transparent 5px 8px); }
   & .artwork-grid { gap: 36px 24px; }
@@ -353,6 +368,8 @@ html[data-theme="museum"] {
   &:has(.correction-dialog[open]:not(:modal)) {
     & .sidebar { position: fixed; inset: 0 0 auto; background: var(--paper); }
     & .main-content { padding-top: var(--nav-h); }
+    & .app-shell > .app-footer { display: none; }
+    & .correction-shell { grid-template-rows: auto minmax(0, 1fr) auto; }
   }
   & .correction-dialog, & .correction-dialog[open]:not(:modal) {
     inset: var(--nav-h) 0 0; width: 100%; height: calc(100dvh - var(--nav-h));
@@ -459,5 +476,67 @@ html[data-theme="museum"] {
     & .correction-body { display: flex; flex-direction: column; }
     & .correction-canvas-area { min-height: unset; flex: 0 0 auto; border-radius: var(--r-modal) var(--r-modal) 0 0; }
     & .correction-panel { flex: 0 0 auto; border-radius: 0 0 var(--r-modal) var(--r-modal); padding: 17px; }
+  }
+}
+
+/* Language controls use the museum switch treatment on the page and in native dialogs. */
+html[data-theme="museum"] {
+  & .language-switch { flex: 0 0 auto; }
+  & .language-switch[aria-checked="false"]::before { transform: none; }
+  & .language-switch > span { color: var(--ink-soft); font-weight: 400; }
+  & .language-switch[aria-checked="false"] > :first-child,
+  & .language-switch[aria-checked="true"] > :last-child { color: var(--ink); font-weight: 600; }
+  & .dialog-tools { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+  & .dialog-tools .language-switch { min-height: 32px; }
+  & .dialog-tools .icon-button { flex: 0 0 auto; }
+  & .correction-order { display: flex; flex-wrap: wrap; gap: 4px 7px; }
+  & .corner-order-item { display: inline-flex; align-items: baseline; gap: .45em; white-space: nowrap; }
+  & .corner-order-item > [data-copy] { color: var(--mm-dark-muted); font-family: var(--sans); }
+  & .corner-order-item > i { margin: 0; }
+  & .inspector-heading strong [data-copy] { font: inherit; }
+  & :is(.detail-info h2, .metadata-list dd, .share-target strong) { overflow-wrap: anywhere; }
+}
+
+html[lang="en"][data-theme="museum"] {
+  & .brand .museum-copy { display: none; }
+  & #libraryTitle > .museum-copy { display: none; }
+  & .collection-stat { white-space: normal; }
+  & .organizer-toolbar, & .group-open, & .toolbar-actions, & .backup-footer > div,
+  & .evidence-viewer-footer > div { flex-wrap: wrap; }
+  & .group-open { min-width: 0; }
+  & .group-status { max-width: 100%; }
+  & .photo-role { max-width: calc(100% - 14px); overflow-wrap: anywhere; line-height: 1.15; }
+  & .tonal-row { grid-template-columns: 66px minmax(0, 1fr) 52px; }
+  & .visual-merge-item > span { min-width: 0; }
+  & .backup-footer .button, & .share-label-footer .button, & .photo-selection-bar .button,
+  & .evidence-viewer-footer .button { white-space: normal; }
+}
+
+@media (max-width: 640px) {
+  html[lang="en"][data-theme="museum"] {
+    & .main-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    & .nav-item { min-width: 0; justify-content: center; text-align: center; white-space: normal; }
+    & .density-control { gap: 10px; }
+    & .density-label { display: none; }
+    & .collection-actions { gap: 12px; flex-wrap: wrap; }
+    & .group-open { gap: 5px 8px; }
+    & .group-status { margin-left: 0; }
+    & .panel-caption { gap: 10px; align-items: baseline; }
+    & .panel-caption > :last-child { text-align: right; }
+
+    & .correction-order { line-height: 1.7; }
+    & .output-spec { display: grid; }
+  }
+}
+
+@media (max-width: 640px) {
+  html[data-theme="museum"] {
+    & :is(.backup-shell .backup-header, .share-label-header) {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 12px;
+    }
+    & :is(.backup-shell .backup-header, .share-label-header) > :first-child { display: contents; }
+    & :is(.backup-shell .backup-header, .share-label-header) .eyebrow { grid-area: 1 / 1; margin: 0; }
+    & :is(.backup-shell .backup-header, .share-label-header) .dialog-tools { grid-area: 1 / 2; }
+    & :is(.backup-header, .share-label-header) h2 { grid-column: 1 / -1; font-size: clamp(19px, 5.5vw, 24px); }
   }
 }

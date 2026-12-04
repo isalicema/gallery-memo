@@ -10,10 +10,15 @@ import { analyzePhoto } from './src/visual-analysis.js';
 import { createVisualPlan } from './src/visual-features.js';
 import { estimateStorage, reclaimUnusedAssets, registerLibraryTab, scanUnusedAssets } from './src/storage-maintenance.js';
 
+import { CopyError, bilingualCopy, copyAttribute, copyText, errorCopy, escapeHTML, formatCopy, initializeLocale, joinCopy, languageSwitch, message, rawCopy, setCopy } from './src/locale.js';
+
+initializeLocale();
+
 const ASSETS = './assets/';
 const PAGE_SIZE = 100;
 const LOAD_BATCH = 24;
 const ROLE_LABELS = { subject: '作品主体', context: '现场环境', label: '展签', extra: '补充照片', unassigned: '待指定' };
+const ROLE_SHORT_LABELS = { subject: '主体', context: '环境', label: '展签', extra: '补充照片' };
 const DEMO_METADATA = {
   water: { title: '睡莲', originalTitle: 'Water Lilies', artist: '克劳德·莫奈', artistEn: 'Claude Monet', year: '1906', medium: '布面油画' },
   bedroom: { title: '在阿尔勒的卧室', originalTitle: 'The Bedroom in Arles', artist: '文森特·梵高', artistEn: 'Vincent van Gogh', year: '1889', medium: '布面油画' },
@@ -81,8 +86,9 @@ const correctionStage = $('#correctionStage');
 const correctionImage = $('#correctionImage');
 const correctionHandles = [...correctionStage.querySelectorAll('.corner-handle')];
 const correctionHint = $('#correctionHint');
-const defaultCorrectionHint = correctionHint.textContent;
+const defaultCorrectionHint = correctionHint.dataset.copy;
 const labelRecognitionProgress = new WeakMap();
+const labelRecognitionErrors = new WeakMap();
 let toastTimer;
 let demoGroupsPromise;
 let dragCorner = null;
@@ -105,12 +111,44 @@ let storageBusy = false;
 let inspectedAssets = [];
 let visualBusy = false;
 
-function escapeHTML(value = '') {
-  return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[char]);
+function seedFor(work) {
+  return seedWorks.find((seed) => seed.id === work.id && (seed.image === work.image
+    || (!work.evidence?.length && seed.originalTitle === work.originalTitle && seed.artistEn === work.artistEn
+      && seed.year === work.year)));
+}
+
+function displayTitle(work) {
+  const seed = seedFor(work);
+  if (seed && seed.title === work.title && work.fieldSources?.title !== 'manual') {
+    return bilingualCopy(work.title, seed.originalTitle);
+  }
+  if (!work.fieldSources?.title && /^未命名作品(?: \d+)?$/u.test(work.title)) {
+    const number = work.title.split(' ')[1];
+    return number ? message('未命名作品 {0}', number) : '未命名作品';
+  }
+  return work.title ? rawCopy(work.title) : '未命名作品';
 }
 
 function displayArtist(work) {
-  return primaryAuthor(work) || '作者待确认';
+  const artist = primaryAuthor(work);
+  const seed = seedFor(work);
+  if (seed && seed.artist === artist && work.fieldSources?.artist !== 'manual') return bilingualCopy(seed.artist, seed.artistEn);
+  return artist ? rawCopy(artist) : '作者待确认';
+}
+
+function visualReason(reason) {
+  // Existing drafts store the Chinese reason. Interpret only the app's known formats.
+  const geometry = /^几何一致对应 (\d+) 点 · 画面覆盖 (\d+)%$/u.exec(reason);
+  if (geometry) return message('几何一致对应 {0} 点 · 画面覆盖 {1}%', geometry[1], geometry[2]);
+  const similarity = /^颜色 (\d+)% · 结构 (\d+)%$/u.exec(reason);
+  if (similarity) return message('颜色 {0}% · 结构 {1}%', similarity[1], similarity[2]);
+  return reason;
+}
+
+function ocrErrorCopy(error) {
+  if (typeof error !== 'string') return error;
+  const legacy = /^识别失败：(.*)，可调整区域后重试。$/su.exec(error);
+  return legacy ? message('识别失败：{0}，可调整区域后重试。', legacy[1]) : error;
 }
 
 function labelFieldValues(metadata, fieldSources = metadata.fieldSources) {
@@ -128,7 +166,7 @@ function labelFieldValues(metadata, fieldSources = metadata.fieldSources) {
 
 function showToast(message) {
   const toast = $('#toast');
-  toast.textContent = message;
+  setCopy(toast, message);
   toast.classList.add('is-visible');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove('is-visible'), 2600);
@@ -136,7 +174,7 @@ function showToast(message) {
 
 function setSaveStatus(message, isError = false) {
   const status = $('#saveStatus');
-  status.textContent = message;
+  setCopy(status, message);
   status.classList.toggle('is-error', isError);
 }
 
@@ -441,8 +479,12 @@ function renderAuthorFilters(topAuthors) {
   }
   const bar = $('#authorFilters');
   const current = [...bar.children];
-  if (current.length !== filters.length || filters.some(({ id, label }, index) => current[index].dataset.filter !== id || current[index].textContent !== label)) {
-    bar.innerHTML = filters.map(({ id, label }) => `<button type="button" data-filter="${escapeHTML(id)}" title="${escapeHTML(label)}">${escapeHTML(label)}</button>`).join('');
+  if (current.length !== filters.length || filters.some(({ id, label }, index) => current[index].dataset.filter !== id
+    || current[index].textContent !== formatCopy(['all', 'monet', 'gogh'].includes(id) ? label : rawCopy(label)))) {
+    bar.innerHTML = filters.map(({ id, label }) => {
+      const copy = ['all', 'monet', 'gogh'].includes(id) ? label : rawCopy(label);
+      return `<button type="button" data-filter="${escapeHTML(id)}" ${copyAttribute('title', copy)}>${copyText(copy)}</button>`;
+    }).join('');
   }
   for (const button of bar.children) {
     const active = button.dataset.filter === state.filter;
@@ -458,7 +500,7 @@ function getFilteredWorks(byWork) {
     if (authors && authors.get(work) !== state.filter) return false;
     if (!query) return true;
     const { title, originalTitle, artist, artistEn } = labelFieldValues(work);
-    return `${title} ${originalTitle} ${artist} ${artistEn}`.toLowerCase().includes(query);
+    return `${title} ${originalTitle} ${artist} ${artistEn} ${formatCopy(displayTitle(work), 'en')} ${formatCopy(displayArtist(work), 'en')}`.toLowerCase().includes(query);
   });
 }
 
@@ -487,25 +529,27 @@ function captureDateRange(photos) {
 
 function renderMuseumCollection() {
   const originals = collectionOriginals(state.works);
-  const hasOnlyDemoWorks = state.works.length > 0 && state.works.every((work) => seedWorks.some((seed) => seed.image === work.image && seed.id === work.id));
-  $('#museumCollectionTitle').textContent = hasOnlyDemoWorks ? '欧洲绘画 · 演示收藏' : '个人收藏';
+  const hasOnlyDemoWorks = state.works.length > 0 && state.works.every((work) => seedFor(work));
+  setCopy($('#museumCollectionTitle'), hasOnlyDemoWorks ? '欧洲绘画 · 演示收藏' : '个人收藏');
   $('#museumCollectionDate').textContent = captureDateRange(originals.values());
   $('#museumPhotoCount').textContent = originals.size;
+  setCopy($('#collectionPhotosLabel'), message('张现场原片', originals.size));
 }
 
 function artworkCard(work, index) {
   const originals = collectionOriginals([work]).size;
+  const title = displayTitle(work);
   return `<article class="artwork-card" style="--i:${index % 12}">
-    <button class="artwork-open" data-work-id="${work.id}" aria-label="查看${escapeHTML(work.title)}">
+    <button class="artwork-open" data-work-id="${work.id}" ${copyAttribute("aria-label", message("查看{0}", title))}>
       <div class="artwork-image-wrap">
         <span class="artwork-index">${work.id}</span>
-        <img src="${work.thumbnail || work.image}" alt="${escapeHTML(work.title)}" loading="lazy">
-        <span class="artwork-source-count retro-copy">${work.sourceCount} 张现场证据</span>
-        ${originals ? `<span class="artwork-source-count museum-copy">${originals} 张现场原片</span>` : ''}
+        <img src="${work.thumbnail || work.image}" ${copyAttribute('alt', title)} loading="lazy">
+        <span class="artwork-source-count retro-copy">${copyText(message("{0} 张现场证据", work.sourceCount))}</span>
+        ${originals ? `<span class="artwork-source-count museum-copy">${copyText(message("{0} 张现场原片", originals))}</span>` : ''}
       </div>
       <div class="artwork-meta">
-        <h2 class="artwork-title">${escapeHTML(work.title)}</h2>
-        <p class="artwork-artist">${escapeHTML(displayArtist(work))}</p>
+        <h2 class="artwork-title">${copyText(title)}</h2>
+        <p class="artwork-artist">${copyText(displayArtist(work))}</p>
         <span class="artwork-year">${escapeHTML(work.year)}</span>
       </div>
     </button>
@@ -537,6 +581,7 @@ function renderLibrary({ append = false } = {}) {
   const existingCount = artworkGrid.children.length;
   $('#workCount').textContent = state.works.length;
   $('#collectionWorks').textContent = state.works.length;
+  setCopy($('#collectionWorksLabel'), message('件作品', state.works.length));
   renderMuseumCollection();
   artworkGrid.classList.toggle('density-2', state.density === 2);
   if (append && existingCount <= visibleWorks.length) {
@@ -547,11 +592,11 @@ function renderLibrary({ append = false } = {}) {
   $('#emptyState').hidden = filtered.length > 0;
   $('#libraryLoadStatus').hidden = filtered.length === 0;
   const hasMoreInPage = visibleWorks.length < pageWorks.length;
-  $('#visibleSummary').textContent = hasMoreInPage
-    ? `本页已展开 ${visibleWorks.length} / ${pageWorks.length} 件`
+  setCopy($('#visibleSummary'), hasMoreInPage
+    ? message("本页已展开 {0} / {1} 件", visibleWorks.length, pageWorks.length)
     : filtered.length > PAGE_SIZE
-      ? `第 ${state.page + 1} 页 · ${visibleWorks.length} 件已展开`
-      : `共 ${filtered.length} 件 · 已全部展开`;
+      ? message("第 {0} 页 · {1} 件已展开", state.page + 1, visibleWorks.length)
+      : message("共 {0} 件 · 已全部展开", filtered.length));
   $('#scrollHint').hidden = !hasMoreInPage;
   const showPagination = filtered.length > PAGE_SIZE && !hasMoreInPage;
   $('#collectionPagination').hidden = !showPagination;
@@ -560,7 +605,7 @@ function renderLibrary({ append = false } = {}) {
   $('#previousPage').disabled = state.page === 0;
   $('#nextPage').disabled = state.page >= pageCount - 1;
   const nextCount = Math.min(PAGE_SIZE, Math.max(0, filtered.length - (state.page + 1) * PAGE_SIZE));
-  $('#nextPage').innerHTML = `下一页 · 再展开 ${nextCount} 件 <span>→</span>`;
+  $('#nextPage').innerHTML = `${copyText(message("下一页 · 再展开 {0} 件", nextCount))} <span>→</span>`;
   queueMasonryLayout();
 }
 
@@ -613,7 +658,7 @@ function photoHasLabel(photo) {
 
 function photoRoleText(photo) {
   const base = ROLE_LABELS[photo.role] || ROLE_LABELS.unassigned;
-  return photo.role !== 'label' && photo.hasLabel ? `${base}＋展签` : base;
+  return photo.role !== 'label' && photo.hasLabel ? message("{0}＋展签", base) : base;
 }
 
 function createVisualStats() {
@@ -682,7 +727,7 @@ function applyAllVisualRoles() {
   state.saveReview = false;
   renderOrganizer();
   schedulePersistence();
-  showToast(`已采用 ${applied} 项角色建议，可在右侧继续修正`);
+  showToast(message("已采用 {0} 项角色建议，可在右侧继续修正", applied));
 }
 
 function applyOneVisualRole(photoId) {
@@ -711,11 +756,11 @@ function renderVisualPanel() {
   const pendingMerges = state.visualMerges.filter((suggestion) => suggestion.status === 'pending'
     && state.groups.some((group) => group.id === suggestion.sourceId)
     && state.groups.some((group) => group.id === suggestion.targetId));
-  $('#visualMergeList').innerHTML = pendingMerges.map((suggestion) => `<div class="visual-merge-item"><span><strong>${suggestion.sourceId} ↔ ${suggestion.targetId}</strong> · 可能是同一作品 <b>${suggestion.confidence}%</b><small>${suggestion.reason}</small></span><button class="text-button" data-accept-visual-merge="${suggestion.id}">确认合并</button><button class="text-button" data-ignore-visual-merge="${suggestion.id}">忽略</button></div>`).join('');
+  $('#visualMergeList').innerHTML = pendingMerges.map((suggestion) => `<div class="visual-merge-item"><span><strong>${suggestion.sourceId} ↔ ${suggestion.targetId}</strong> ${copyText("· 可能是同一作品")} <b>${suggestion.confidence}%</b><small>${copyText(visualReason(suggestion.reason))}</small></span><button class="text-button" data-accept-visual-merge="${suggestion.id}">${copyText("确认合并")}</button><button class="text-button" data-ignore-visual-merge="${suggestion.id}">${copyText("忽略")}</button></div>`).join('');
   const stats = state.visualStats;
   const directRate = stats.suggestedRoles ? Math.round(stats.acceptedRoles / stats.suggestedRoles * 100) : 0;
   const savedOperations = stats.acceptedRoles + stats.acceptedMerges;
-  $('#visualStats').textContent = `角色建议 ${stats.suggestedRoles} 项 · 直接采用 ${stats.acceptedRoles} · 修正 ${stats.correctedRoles} · 忽略 ${stats.ignoredRoles} ｜ 合并建议 ${stats.suggestedMerges} 项 · 采用 ${stats.acceptedMerges} · 忽略 ${stats.rejectedMerges} ｜ 直接采用率 ${directRate}% · 约少做 ${savedOperations} 次手动操作`;
+  setCopy($('#visualStats'), message("角色建议 {0} 项 · 直接采用 {1} · 修正 {2} · 忽略 {3} ｜ 合并建议 {4} 项 · 采用 {5} · 忽略 {6} ｜ 直接采用率 {7}% · 约少做 {8} 次手动操作", stats.suggestedRoles, stats.acceptedRoles, stats.correctedRoles, stats.ignoredRoles, stats.suggestedMerges, stats.acceptedMerges, stats.rejectedMerges, directRate, savedOperations));
   $('#applyVisualRoles').disabled = !allOrganizerPhotos().some(({ photo }) => photo.visualSuggestion?.status === 'pending');
 }
 
@@ -728,17 +773,17 @@ async function runVisualSuggestions(announce = true) {
     const photos = allOrganizerPhotos();
     for (let index = 0; index < photos.length; index += 1) {
       const { photo } = photos[index];
-      button.textContent = `视觉分析 ${index + 1} / ${photos.length}`;
+      setCopy(button, message("视觉分析 {0} / {1}", index + 1, photos.length));
       if (!photo.visualFeatures) {
         const response = await fetch(photo.src);
-        if (!response.ok) throw new Error(`无法读取 ${photo.id}`);
+        if (!response.ok) throw new CopyError(message("无法读取 {0}", photo.id));
         photo.visualFeatures = await analyzePhoto(await response.blob());
       }
     }
     const labelCandidates = photos.filter(({ photo }) => photo.visualFeatures?.labelCandidate && !photo.visualFeatures.textChecked);
     for (let index = 0; index < labelCandidates.length; index += 1) {
       const { photo } = labelCandidates[index];
-      button.textContent = `验证展签文字 ${index + 1} / ${labelCandidates.length}`;
+      setCopy(button, message("验证展签文字 {0} / {1}", index + 1, labelCandidates.length));
       try {
         const result = await recognizeLabel(photo, state.ocrLanguage, null, { preprocess: false });
         const compactLength = result.text.replace(/\s/g, '').length;
@@ -770,13 +815,13 @@ async function runVisualSuggestions(announce = true) {
     state.visualAnalyzedAt = new Date().toISOString();
     renderOrganizer();
     schedulePersistence();
-    if (announce) showToast(`视觉分析完成：${Object.keys(plan.roles).length} 项角色建议，${plan.merges.length} 项跨组相似建议`);
+    if (announce) showToast(message("视觉分析完成：{0} 项角色建议，{1} 项跨组相似建议", Object.keys(plan.roles).length, plan.merges.length));
   } catch (error) {
-    showToast(`视觉分析失败：${error.message}`);
+    showToast(message("视觉分析失败：{0}", errorCopy(error)));
   } finally {
     visualBusy = false;
     button.disabled = false;
-    button.textContent = state.visualAnalyzedAt ? '重新分析' : '视觉建议';
+    setCopy(button, state.visualAnalyzedAt ? '重新分析' : '视觉建议');
     renderVisualPanel();
   }
 }
@@ -791,32 +836,32 @@ function groupStatus(group) {
 
 function renderOrganizer() {
   const photoCount = new Set(state.groups.flatMap((group) => group.photos.map((photo) => photo.sourcePhotoId || photo.id))).size;
-  $('#photoStepCount').textContent = `${photoCount} 张照片`;
-  $('#batchSummary').textContent = `${photoCount} 张照片 → ${state.groups.length} 件作品`;
+  setCopy($('#photoStepCount'), message("{0} 张照片", photoCount));
+  setCopy($('#batchSummary'), message("{0} 张照片 → {1} 件作品", photoCount, state.groups.length));
   $('#mergeButton').disabled = state.selectedGroups.size < 2;
   groupsList.innerHTML = state.groups.map((group, groupIndex) => {
     const status = groupStatus(group);
     const photos = group.photos.map((photo) => `
-      <div class="evidence-photo ${photo.id === state.activePhotoId ? 'is-current' : ''} ${state.selectedPhotos.has(photo.id) ? 'is-selected' : ''}" data-group-id="${group.id}" data-photo-id="${photo.id}" role="button" tabindex="0" aria-label="查看${photoRoleText(photo)}">
-        <input class="photo-select" type="checkbox" data-select-photo="${photo.id}" data-photo-group="${group.id}" ${state.selectedPhotos.has(photo.id) ? 'checked' : ''} aria-label="选择${photoRoleText(photo)}">
-        <img src="${photo.thumbnailSrc || photo.src}" alt="${photoRoleText(photo)}">
+      <div class="evidence-photo ${photo.id === state.activePhotoId ? 'is-current' : ''} ${state.selectedPhotos.has(photo.id) ? 'is-selected' : ''}" data-group-id="${group.id}" data-photo-id="${photo.id}" role="button" tabindex="0" ${copyAttribute("aria-label", message("查看{0}", photoRoleText(photo)))}>
+        <input class="photo-select" type="checkbox" data-select-photo="${photo.id}" data-photo-group="${group.id}" ${state.selectedPhotos.has(photo.id) ? 'checked' : ''} ${copyAttribute("aria-label", message("选择{0}", photoRoleText(photo)))}>
+        <img src="${photo.thumbnailSrc || photo.src}" ${copyAttribute('alt', photoRoleText(photo))}>
         <span class="photo-time">${photo.time}</span>
-        <span class="photo-role ${photo.role === 'unassigned' ? 'unassigned' : ''}">${photoRoleText(photo)}</span>
-        ${photo.visualSuggestion ? `<span class="visual-role-badge">视觉 ${photo.visualSuggestion.confidence}%</span>` : ''}
+        <span class="photo-role ${photo.role === 'unassigned' ? 'unassigned' : ''}">${copyText(photoRoleText(photo))}</span>
+        ${photo.visualSuggestion ? `<span class="visual-role-badge">${copyText(message("视觉 {0}%", photo.visualSuggestion.confidence))}</span>` : ''}
       </div>`).join('');
-    return `${groupIndex ? '<div class="timeline-gap">间隔 04:12</div>' : ''}
+    return `${groupIndex ? `<div class="timeline-gap">${copyText("间隔 04:12")}</div>` : ''}
       <article class="work-group ${group.id === state.activeGroupId ? 'is-active' : ''} ${state.selectedGroups.has(group.id) ? 'is-selected' : ''}" data-group="${group.id}">
         <div class="group-header">
-          <input class="group-checkbox" type="checkbox" data-select-group="${group.id}" ${state.selectedGroups.has(group.id) ? 'checked' : ''} aria-label="选择${group.id}">
+          <input class="group-checkbox" type="checkbox" data-select-group="${group.id}" ${state.selectedGroups.has(group.id) ? 'checked' : ''} ${copyAttribute("aria-label", message("选择{0}", group.id))}>
           <button class="group-open" data-open-group="${group.id}">
             <span class="group-id">${group.id}</span>
             <span class="group-time">${group.photos[0]?.time || '—'} — ${group.photos.at(-1)?.time || '—'}</span>
-            ${group.corrected ? '<span class="corrected-flag">已校正</span>' : ''}
-            ${group.photos.some((photo) => photo.sharedLabel) ? '<span class="shared-flag">共享展签</span>' : group.photos.some((photo) => photo.sharedSource) ? '<span class="shared-flag">同图复用</span>' : ''}
-            <span class="group-status ${status.complete ? '' : 'incomplete'}">${group.photos.length} 张 · ${status.text}</span>
+            ${group.corrected ? `<span class="corrected-flag">${copyText("已校正")}</span>` : ''}
+            ${group.photos.some((photo) => photo.sharedLabel) ? `<span class="shared-flag">${copyText("共享展签")}</span>` : group.photos.some((photo) => photo.sharedSource) ? `<span class="shared-flag">${copyText("同图复用")}</span>` : ''}
+            <span class="group-status ${status.complete ? '' : 'incomplete'}">${copyText(message("{0} 张 · {1}", group.photos.length, status.text))}</span>
           </button>
         </div>
-        <div class="group-photos count-${group.photos.length}">${photos || '<p class="group-empty">此分组暂无照片</p>'}</div>
+        <div class="group-photos count-${group.photos.length}">${photos || `<p class="group-empty">${copyText("此分组暂无照片")}</p>`}</div>
       </article>`;
   }).join('');
   renderPhotoSelection();
@@ -828,23 +873,23 @@ function renderOrganizer() {
 function renderPhotoSelection() {
   const count = state.selectedPhotos.size;
   $('#photoSelectionBar').hidden = count === 0;
-  $('#photoSelectionSummary').textContent = `已选择 ${count} 张照片${count > 1 ? ' · 可一次拆成新作品' : ''}`;
+  setCopy($('#photoSelectionSummary'), message("已选择 {0} 张照片{1}", count, count > 1 ? ' · 可一次拆成新作品' : ''));
 }
 
 function renderSaveReview() {
   const correctedCount = state.groups.filter((group) => group.corrected).length;
   const editing = !!state.editingWorkId;
-  $('#saveSummary').textContent = editing
-    ? `正在重新整理 ${state.editingWorkId} · 原片与历史处理图都会保留`
-    : `${state.groups.length} 件作品待入库 · ${correctedCount} 件已校正 · 原片都会保留`;
+  setCopy($('#saveSummary'), editing
+    ? message("正在重新整理 {0} · 原片与历史处理图都会保留", state.editingWorkId)
+    : message("{0} 件作品待入库 · {1} 件已校正 · 原片都会保留", state.groups.length, correctedCount));
   $('#saveWorksButton').hidden = state.saveReview;
-  $('#saveWorksButton').innerHTML = editing ? '检查并保存修改 <span>→</span>' : '检查并完成入库 <span>→</span>';
+  $('#saveWorksButton').innerHTML = editing ? `${copyText("检查并保存修改")} <span>→</span>` : `${copyText("检查并完成入库")} <span>→</span>`;
   $('#saveReview').hidden = !state.saveReview;
   if (state.saveReview) {
     const uncorrected = state.groups.length - correctedCount;
-    $('#saveReviewText').textContent = editing
-      ? `将更新 ${state.editingWorkId}，不会重复创建原作品；主动拆出的照片可以形成新作品。确认保存？`
-      : `将创建 ${state.groups.length} 件作品。${uncorrected ? `${uncorrected} 件尚未校正，会使用当前主体图。` : '所有作品均已校正。'} 确认入库？`;
+    setCopy($('#saveReviewText'), editing
+      ? message("将更新 {0}，不会重复创建原作品；主动拆出的照片可以形成新作品。确认保存？", state.editingWorkId)
+      : message("将创建 {0} 件作品。{1} 确认入库？", state.groups.length, uncorrected ? message("{0} 件尚未校正，会使用当前主体图。", uncorrected) : '所有作品均已校正。'));
   }
 }
 
@@ -852,7 +897,7 @@ function reviewSaveWorks() {
   if (!state.groups.length) return;
   const missingSubject = state.groups.filter((group) => !group.photos.some((photo) => photo.role === 'subject'));
   if (missingSubject.length) {
-    showToast(`${missingSubject.map((group) => group.id).join('、')} 尚未指定作品主体`);
+    showToast(message("{0} 尚未指定作品主体", missingSubject.map((group) => group.id).join('、')));
     return;
   }
   state.saveReview = true;
@@ -868,7 +913,7 @@ function ocrLanguageSelector(group) {
     ['chi_sim+eng', '中文 + English'],
     ['rus+eng', 'Русский + English'],
   ];
-  return `<label class="ocr-language"><span>识别语言</span><select id="ocrLanguage">${options.map(([value, label]) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`;
+  return `<label class="ocr-language"><span>${copyText("识别语言")}</span><select id="ocrLanguage">${options.map(([value, label]) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`;
 }
 
 function ocrRegionAction(group, photo) {
@@ -878,22 +923,22 @@ function ocrRegionAction(group, photo) {
     ? (group.ocrDone ? '调整区域并重新识别' : '核对区域并重试')
     : '框选展签区域';
   return `<div class="ocr-actions">
-    ${progress ? `<p class="ocr-source" id="ocrProgress" role="status">${progress}</p>` : `<button type="button" class="${buttonClass}" id="adjustLabelRegion">${label}</button>`}
-    ${group.ocrError ? `<p class="ocr-error" role="status">${escapeHTML(group.ocrError)}</p>` : ''}
+    ${progress ? `<p class="ocr-source" id="ocrProgress" role="status">${copyText(progress)}</p>` : `<button type="button" class="${buttonClass}" id="adjustLabelRegion">${copyText(label)}</button>`}
+    ${group.ocrError ? `<p class="ocr-error" role="status">${copyText(labelRecognitionErrors.get(group) || ocrErrorCopy(group.ocrError))}</p>` : ''}
   </div>`;
 }
 
 function ocrRawEditor(group, photo) {
   const recognizing = labelRecognitionProgress.has(group);
-  return `<div class="ocr-raw"><label for="ocrRawText">展签原文</label><textarea id="ocrRawText" rows="5" placeholder="识别原文会显示在这里"${recognizing ? ' readonly' : ''}>${escapeHTML(group.labelText || '')}</textarea><p class="ocr-source">✓ 本地 OCR${Number.isFinite(group.ocrConfidence) ? ` · 置信度 ${Math.round(group.ocrConfidence)}%` : ''}${recognizing ? '' : ' · 原文可修改'}</p>${photoHasLabel(photo) ? `${ocrLanguageSelector(group)}${ocrRegionAction(group, photo)}` : ''}</div>`;
+  return `<div class="ocr-raw"><label for="ocrRawText">${copyText("展签原文")}</label><textarea id="ocrRawText" rows="5" ${copyAttribute("placeholder", "识别原文会显示在这里")}${recognizing ? ' readonly' : ''}>${escapeHTML(group.labelText || '')}</textarea><p class="ocr-source">${copyText(message("✓ 本地 OCR{0}{1}", Number.isFinite(group.ocrConfidence) ? message(" · 置信度 {0}%", Math.round(group.ocrConfidence)) : '', recognizing ? '' : ' · 原文可修改'))}</p>${photoHasLabel(photo) ? `${ocrLanguageSelector(group)}${ocrRegionAction(group, photo)}` : ''}</div>`;
 }
 
 function renderLabelFields(metadata, fieldSources, prefix) {
   const values = labelFieldValues(metadata, fieldSources);
-  const renderField = ([field, label]) => `<div class="ocr-field"><label for="${prefix}-${field}">${label}${values[field] && fieldSources?.[field] === 'ocr' ? '<span class="field-source">自动填入</span>' : ''}</label><input id="${prefix}-${field}" name="${field}" ${prefix === 'organizer-label' ? `data-ocr-field="${field}"` : ''} value="${escapeHTML(values[field] ?? '')}" placeholder="待确认"></div>`;
-  return `<p class="label-fields-hint">作品库和详情顶部显示这里的作品名和作者。</p>
+  const renderField = ([field, label]) => `<div class="ocr-field"><label for="${prefix}-${field}">${copyText(label)}${values[field] && fieldSources?.[field] === 'ocr' ? `<span class="field-source">${copyText("自动填入")}</span>` : ''}</label><input id="${prefix}-${field}" name="${field}" ${prefix === 'organizer-label' ? `data-ocr-field="${field}"` : ''} value="${escapeHTML(values[field] ?? '')}" ${copyAttribute("placeholder", "待确认")}></div>`;
+  return `<p class="label-fields-hint">${copyText("作品库和详情顶部显示这里的作品名和作者。")}</p>
     ${DISPLAY_LABEL_FIELDS.map(renderField).join('')}
-    <details class="label-supplement"><summary>原始题名与作者外文名（可选）</summary><div class="ocr-fields">${SUPPLEMENTAL_LABEL_FIELDS.map(renderField).join('')}</div></details>`;
+    <details class="label-supplement"><summary>${copyText("原始题名与作者外文名（可选）")}</summary><div class="ocr-fields">${SUPPLEMENTAL_LABEL_FIELDS.map(renderField).join('')}</div></details>`;
 }
 
 const DEFAULT_TONAL = { brightness: 100, exposure: 0, contrast: 100 };
@@ -987,10 +1032,10 @@ function tonalFilter(group) {
 function tonalControls(group) {
   const values = tonalDraftFor(group);
   const history = tonalHistoryFor(group);
-  return `<section class="tonal-controls"><div class="tonal-heading"><strong>图像微调</strong><small>从原始校正图重新计算</small></div>
-    ${[['brightness', '亮度', 50, 150, 1, `${values.brightness}%`], ['exposure', '曝光', -1, 1, .05, `${Number(values.exposure).toFixed(2)} EV`], ['contrast', '对比度', 50, 160, 1, `${values.contrast}%`]].map(([field, label, min, max, step, display]) => `<label class="tonal-row"><span>${label}</span><input type="range" data-tonal-field="${field}" min="${min}" max="${max}" step="${step}" value="${values[field]}"><output data-tonal-value="${field}">${display}</output></label>`).join('')}
-    <div class="tonal-history-actions" role="group" aria-label="图像微调历史"><button id="undoTonalButton" ${group.tonalHistoryIndex <= 0 ? 'disabled' : ''}>← 撤销</button><button id="resetTonalButton" ${sameTonal(values, DEFAULT_TONAL) ? 'disabled' : ''}>还原</button><button id="redoTonalButton" ${group.tonalHistoryIndex >= history.length - 1 ? 'disabled' : ''}>重做 →</button></div>
-    <button class="button button-small button-primary" id="applyTonalButton" ${state.tonalDirty ? '' : 'disabled'}>应用调整</button></section>`;
+  return `<section class="tonal-controls"><div class="tonal-heading"><strong>${copyText("图像微调")}</strong><small>${copyText("从原始校正图重新计算")}</small></div>
+    ${[['brightness', '亮度', 50, 150, 1, `${values.brightness}%`], ['exposure', '曝光', -1, 1, .05, `${Number(values.exposure).toFixed(2)} EV`], ['contrast', '对比度', 50, 160, 1, `${values.contrast}%`]].map(([field, label, min, max, step, display]) => `<label class="tonal-row"><span>${copyText(label)}</span><input type="range" data-tonal-field="${field}" min="${min}" max="${max}" step="${step}" value="${values[field]}"><output data-tonal-value="${field}">${display}</output></label>`).join('')}
+    <div class="tonal-history-actions" role="group" ${copyAttribute("aria-label", "图像微调历史")}><button id="undoTonalButton" ${group.tonalHistoryIndex <= 0 ? 'disabled' : ''}>${copyText("← 撤销")}</button><button id="resetTonalButton" ${sameTonal(values, DEFAULT_TONAL) ? 'disabled' : ''}>${copyText("还原")}</button><button id="redoTonalButton" ${group.tonalHistoryIndex >= history.length - 1 ? 'disabled' : ''}>${copyText("重做 →")}</button></div>
+    <button class="button button-small button-primary" id="applyTonalButton" ${state.tonalDirty ? '' : 'disabled'}>${copyText("应用调整")}</button></section>`;
 }
 
 async function applyTonalChanges() {
@@ -999,7 +1044,7 @@ async function applyTonalChanges() {
   recordTonalHistory(group);
   const button = $('#applyTonalButton');
   button.disabled = true;
-  button.textContent = '正在生成调整图…';
+  setCopy(button, '正在生成调整图…');
   try {
     const baseSource = group.tonalBaseSrc || group.correctedSrc;
     const response = await fetch(baseSource);
@@ -1013,8 +1058,8 @@ async function applyTonalChanges() {
     showToast('亮度、曝光与对比度调整已应用，原始校正图仍保留');
   } catch (error) {
     button.disabled = false;
-    button.textContent = '应用调整';
-    showToast(`调整失败：${error.message}`);
+    setCopy(button, '应用调整');
+    showToast(message("调整失败：{0}", errorCopy(error)));
   }
 }
 
@@ -1022,7 +1067,7 @@ function renderInspector() {
   const group = state.groups.find((item) => item.id === state.activeGroupId);
   const photo = group?.photos.find((item) => item.id === state.activePhotoId) || group?.photos[0];
   if (!group || !photo) {
-    inspector.innerHTML = '<div class="inspector-heading"><strong>照片检查器</strong></div><p class="group-empty">导入照片后开始整理</p>';
+    inspector.innerHTML = `<div class="inspector-heading"><strong>${copyText("照片检查器")}</strong></div><p class="group-empty">${copyText("导入照片后开始整理")}</p>`;
     return;
   }
   state.activePhotoId = photo.id;
@@ -1036,24 +1081,24 @@ function renderInspector() {
   if (group.ocrDone || !groupHasLabel) {
     ocrContent = `${group.ocrDone ? ocrRawEditor(group, photo) : ''}<div class="ocr-fields">
       ${renderLabelFields(group.metadata, group.fieldSources, 'organizer-label')}
-      <p class="ocr-source">${group.ocrDone ? '原文与字段均可人工修正' : '暂无展签 · 当前信息由用户填写'}</p>
+      <p class="ocr-source">${copyText(group.ocrDone ? '原文与字段均可人工修正' : '暂无展签 · 当前信息由用户填写')}</p>
     </div>`;
   } else if (photoHasLabel(photo)) {
-    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol" aria-hidden="true">Aa</span><div><strong>展签识别</strong><p>本地 OCR · 照片不会上传</p></div></div>${ocrLanguageSelector(group)}${ocrRegionAction(group, photo)}`;
+    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol" aria-hidden="true">Aa</span><div><strong>${copyText("展签识别")}</strong><p>${copyText("本地 OCR · 照片不会上传")}</p></div></div>${ocrLanguageSelector(group)}${ocrRegionAction(group, photo)}`;
   } else {
-    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>展签信息尚未读取</strong><p>选择组内包含展签的照片，提取作者与作品名</p></div></div>`;
+    ocrContent = `<div class="ocr-intro"><span class="ocr-symbol">Aa</span><div><strong>${copyText("展签信息尚未读取")}</strong><p>${copyText("选择组内包含展签的照片，提取作者与作品名")}</p></div></div>`;
   }
   inspector.innerHTML = `
-    <div class="inspector-heading"><strong>照片检查器</strong><span>${group.id} / ${photo.id.split('-').at(-1)}</span></div>
-    ${canCompare ? `<div class="preview-switch" role="group" aria-label="校正前后对照"><button data-preview-mode="original" class="${showCorrected ? '' : 'is-active'}">现场原片</button><button data-preview-mode="corrected" class="${showCorrected ? 'is-active' : ''}">校正后</button></div>` : ''}
-    <div class="inspector-preview"><img src="${previewSrc}" alt="${showCorrected ? '校正后作品' : `${photoRoleText(photo)}预览`}" style="filter:${showCorrected && state.tonalDirty ? tonalFilter(group) : 'none'}"></div>
+    <div class="inspector-heading"><strong>${copyText("照片检查器")}</strong><span>${group.id} / ${photo.id.split('-').at(-1)}</span></div>
+    ${canCompare ? `<div class="preview-switch" role="group" ${copyAttribute("aria-label", "校正前后对照")}><button data-preview-mode="original" class="${showCorrected ? '' : 'is-active'}">${copyText("现场原片")}</button><button data-preview-mode="corrected" class="${showCorrected ? 'is-active' : ''}">${copyText("校正后")}</button></div>` : ''}
+    <div class="inspector-preview"><img src="${previewSrc}" ${copyAttribute('alt', showCorrected ? '校正后作品' : message("{0}预览", photoRoleText(photo)))} style="filter:${showCorrected && state.tonalDirty ? tonalFilter(group) : 'none'}"></div>
     ${showCorrected ? tonalControls(group) : ''}
     <div class="inspector-section">
-      ${photo.visualSuggestion ? `<div class="visual-role-suggestion"><strong>视觉建议：${ROLE_LABELS[photo.visualSuggestion.role]} · ${photo.visualSuggestion.confidence}%</strong><p>${photo.visualSuggestion.reason}。当前状态：${{ pending: '待确认', accepted: '已采用', corrected: '已修正', ignored: '已忽略' }[photo.visualSuggestion.status]}</p><div><button class="text-button" data-accept-visual-role="${photo.id}" ${photo.visualSuggestion.status !== 'pending' ? 'disabled' : ''}>采用建议</button><button class="text-button" data-ignore-visual-role="${photo.id}" ${photo.visualSuggestion.status === 'ignored' ? 'disabled' : ''}>忽略建议</button></div></div>` : ''}
-      <span class="field-label">主要用途</span>
-      <div class="role-switch">${['subject', 'context', 'label', 'extra'].map((role) => `<button data-role="${role}" class="${photo.role === role ? 'is-active' : ''}">${ROLE_LABELS[role].replace('作品', '').replace('现场', '')}</button>`).join('')}</div>
-      <label class="label-presence"><input type="checkbox" id="containsLabel" ${photoHasLabel(photo) ? 'checked' : ''}><span><strong>这张照片包含展签</strong><small>不改变主要用途，可直接用于 OCR</small></span></label>
-      <div class="photo-actions"><span class="field-label" style="margin:0">${photo.time}</span><span class="photo-action-links"><button class="text-button" id="addLinkedWorkButton">一图多作</button>${photoHasLabel(photo) ? '<button class="text-button" id="shareLabelButton">共享展签</button>' : ''}${group.photos.length > 1 ? '<button class="text-button" id="splitPhotoButton">拆为独立作品</button>' : ''}</span></div>
+      ${photo.visualSuggestion ? `<div class="visual-role-suggestion"><strong>${copyText(message("视觉建议：{0} · {1}%", ROLE_LABELS[photo.visualSuggestion.role], photo.visualSuggestion.confidence))}</strong><p>${copyText(message("{0}。当前状态：{1}", visualReason(photo.visualSuggestion.reason), { pending: '待确认', accepted: '已采用', corrected: '已修正', ignored: '已忽略' }[photo.visualSuggestion.status]))}</p><div><button class="text-button" data-accept-visual-role="${photo.id}" ${photo.visualSuggestion.status !== 'pending' ? 'disabled' : ''}>${copyText("采用建议")}</button><button class="text-button" data-ignore-visual-role="${photo.id}" ${photo.visualSuggestion.status === 'ignored' ? 'disabled' : ''}>${copyText("忽略建议")}</button></div></div>` : ''}
+      <span class="field-label">${copyText("主要用途")}</span>
+      <div class="role-switch">${Object.entries(ROLE_SHORT_LABELS).map(([role, label]) => `<button data-role="${role}" class="${photo.role === role ? 'is-active' : ''}">${copyText(label)}</button>`).join('')}</div>
+      <label class="label-presence"><input type="checkbox" id="containsLabel" ${photoHasLabel(photo) ? 'checked' : ''}><span><strong>${copyText("这张照片包含展签")}</strong><small>${copyText("不改变主要用途，可直接用于 OCR")}</small></span></label>
+      <div class="photo-actions"><span class="field-label" style="margin:0">${photo.time}</span><span class="photo-action-links"><button class="text-button" id="addLinkedWorkButton">${copyText("一图多作")}</button>${photoHasLabel(photo) ? `<button class="text-button" id="shareLabelButton">${copyText("共享展签")}</button>` : ''}${group.photos.length > 1 ? `<button class="text-button" id="splitPhotoButton">${copyText("拆为独立作品")}</button>` : ''}</span></div>
     </div>
     <div class="ocr-block">${ocrContent}</div>`;
 }
@@ -1068,7 +1113,7 @@ function openPhotoContextMenu(groupId, photoId, clientX, clientY) {
   const group = state.groups.find((item) => item.id === groupId);
   const photo = group?.photos.find((item) => item.id === photoId);
   const menu = $('#photoContextMenu');
-  $('#contextPhotoLabel').textContent = `${groupId} · ${photo?.time || '照片操作'}`;
+  setCopy($('#contextPhotoLabel'), message('{0} · {1}', groupId, photo?.time || '照片操作'));
   menu.querySelector('[data-photo-action="share"]').disabled = !photoHasLabel(photo);
   menu.querySelector('[data-photo-action="split"]').disabled = !group || group.photos.length < 2;
   menu.hidden = false;
@@ -1142,7 +1187,7 @@ function mergeSelectedGroups(visualSuggestion = null) {
   }
   renderOrganizer();
   schedulePersistence();
-  showToast(`已将 ${selected.length} 个分组合并为 ${target.id}`);
+  showToast(message("已将 {0} 个分组合并为 {1}", selected.length, target.id));
 }
 
 function ignoreVisualMerge(id) {
@@ -1172,7 +1217,7 @@ function splitActivePhoto() {
   state.inspectorPreview = 'original';
   renderOrganizer();
   schedulePersistence();
-  showToast(`${photo.id} 已拆为 ${id}，可重新指定作品关系`);
+  showToast(message("{0} 已拆为 {1}，可重新指定作品关系", photo.id, id));
 }
 
 function addLinkedWork() {
@@ -1229,16 +1274,16 @@ async function handleFiles(files) {
   importStepButton.disabled = true;
   try {
     for (let index = 0; index < images.length; index += 1) {
-      uploadButton.textContent = `正在读取 ${index + 1} / ${images.length}`;
-      $('#batchSummary').textContent = `正在读取照片 ${index + 1} / ${images.length} · EXIF、格式与缩略图`;
+      setCopy(uploadButton, message("正在读取 {0} / {1}", index + 1, images.length));
+      setCopy($('#batchSummary'), message("正在读取照片 {0} / {1} · EXIF、格式与缩略图", index + 1, images.length));
       try {
         preparedPhotos.push(await preparePhoto(images[index]));
       } catch (error) {
-        failures.push(`${images[index].name}（${error.message}）`);
+        failures.push(message('{0}（{1}）', rawCopy(images[index].name), errorCopy(error)));
       }
     }
     if (!preparedPhotos.length) {
-      showToast(`照片未能导入：${failures.join('、')}`);
+      showToast(message("照片未能导入：{0}", joinCopy(failures, '、')));
       return;
     }
     preparedPhotos.sort((a, b) => a.capturedAt - b.capturedAt);
@@ -1274,17 +1319,17 @@ async function handleFiles(files) {
     await switchView('organizer');
     schedulePersistence();
     const convertedCount = preparedPhotos.filter((photo) => photo.formatConverted).length;
-    const details = [
-      `已按拍摄时间将 ${preparedPhotos.length} 张照片整理为 ${groups.length} 组`,
-      convertedCount ? `${convertedCount} 张 HEIC 已生成本地预览，原片保留` : '',
-      failures.length ? `${failures.length} 张失败：${failures.join('、')}` : '',
-    ].filter(Boolean).join('；');
+    const details = joinCopy([
+      message("已按拍摄时间将 {0} 张照片整理为 {1} 组", preparedPhotos.length, groups.length),
+      convertedCount ? message("{0} 张 HEIC 已生成本地预览，原片保留", convertedCount) : '',
+      failures.length ? message("{0} 张失败：{1}", failures.length, joinCopy(failures, '、')) : '',
+    ], '；');
     showToast(details);
     runVisualSuggestions(false);
   } finally {
     uploadButton.disabled = false;
     importStepButton.disabled = false;
-    uploadButton.textContent = '导入照片';
+    setCopy(uploadButton, '导入照片');
     $('#fileInput').value = '';
   }
 }
@@ -1332,14 +1377,14 @@ function splitChosenPhotos() {
   state.inspectorPreview = 'original';
   renderOrganizer();
   schedulePersistence();
-  showToast(`已将 ${chosen.length} 张照片一次拆为 ${id}`);
+  showToast(message("已将 {0} 张照片一次拆为 {1}", chosen.length, id));
 }
 
 async function saveWorks() {
   if (!state.groups.length) return;
   const missingSubject = state.groups.filter((group) => !group.photos.some((photo) => photo.role === 'subject'));
   if (missingSubject.length) {
-    showToast(`${missingSubject.map((group) => group.id).join('、')} 尚未指定作品主体`);
+    showToast(message("{0} 尚未指定作品主体", missingSubject.map((group) => group.id).join('、')));
     return;
   }
   let addedCount = 0;
@@ -1404,12 +1449,12 @@ async function saveWorks() {
   demoGroupsPromise = null;
   schedulePersistence();
   switchView('library');
-  const message = [
-    addedCount ? `新增 ${addedCount} 件作品` : '',
-    updatedCount ? `更新 ${updatedCount} 件作品` : '',
-  ].filter(Boolean).join('，');
-  showToast(`${message}，${persistenceReady ? '正在保存到本地…' : '当前为临时状态'}`);
-  if (await flushPersistence()) showToast(`${message}，已保存到此浏览器`);
+  const summary = joinCopy([
+    addedCount ? message('新增 {0} 件作品', addedCount) : '',
+    updatedCount ? message('更新 {0} 件作品', updatedCount) : '',
+  ], '，');
+  showToast(message('{0}，{1}', summary, persistenceReady ? '正在保存到本地…' : '当前为临时状态'));
+  if (await flushPersistence()) showToast(message('{0}，已保存到此浏览器', summary));
 }
 
 function getWorkEvidence(work) {
@@ -1417,12 +1462,12 @@ function getWorkEvidence(work) {
 }
 
 function renderDetailLabelEditor(work) {
-  return `<form id="detailLabelForm" class="detail-label-editor" aria-label="编辑展签">
+  return `<form id="detailLabelForm" class="detail-label-editor" ${copyAttribute("aria-label", "编辑展签")}>
     <fieldset>
       <div class="ocr-fields">${renderLabelFields(work, work.fieldSources, 'detail-label')}</div>
-      <div class="ocr-raw"><label for="detail-labelText">展签原文</label><textarea id="detail-labelText" name="labelText" rows="4">${escapeHTML(work.labelText ?? '')}</textarea></div>
+      <div class="ocr-raw"><label for="detail-labelText">${copyText("展签原文")}</label><textarea id="detail-labelText" name="labelText" rows="4">${escapeHTML(work.labelText ?? '')}</textarea></div>
       <p class="ocr-error" role="alert" hidden></p>
-      <div class="detail-label-actions"><button class="button button-small button-quiet" type="button" data-cancel-label>取消</button><button class="button button-small button-primary" type="submit">保存展签</button></div>
+      <div class="detail-label-actions"><button class="button button-small button-quiet" type="button" data-cancel-label>${copyText("取消")}</button><button class="button button-small button-primary" type="submit">${copyText("保存展签")}</button></div>
     </fieldset>
   </form>`;
 }
@@ -1439,38 +1484,38 @@ function renderDetail() {
     tabContent = renderDetailLabelEditor(work);
   } else if (state.detailTab === 'evidence') {
     tabContent = evidence.length
-      ? `<div class="evidence-grid">${evidence.map((photo) => `<button class="evidence-item" data-evidence-photo-id="${photo.id}" aria-label="放大查看${photoRoleText(photo)}"><img src="${photo.src}" alt="${photoRoleText(photo)}"><span class="evidence-caption"><span>${photoRoleText(photo)}</span><span>${photo.time}</span></span></button>`).join('')}</div>`
-      : '<p class="detail-evidence-empty">这件作品还没有现场原片。</p>';
+      ? `<div class="evidence-grid">${evidence.map((photo) => `<button class="evidence-item" data-evidence-photo-id="${photo.id}" ${copyAttribute("aria-label", message("放大查看{0}", photoRoleText(photo)))}><img src="${photo.src}" ${copyAttribute('alt', photoRoleText(photo))}><span class="evidence-caption"><span>${copyText(photoRoleText(photo))}</span><span>${photo.time}</span></span></button>`).join('')}</div>`
+      : `<p class="detail-evidence-empty">${copyText("这件作品还没有现场原片。")}</p>`;
   } else if (state.detailTab === 'record') {
     tabContent = `<div class="process-record">
-      ${realOriginalCount ? `<div class="process-step"><strong>现场原片已保留</strong><p>${realOriginalCount} 张照片作为这件作品的原始证据，不会被处理图替代。</p></div>` : ''}
-      <div class="process-step"><strong>${work.corrected ? '四点透视校正' : '主体图已确认'}</strong><p>${work.corrected ? '处理图由当前作品主体生成，可随时回到原片对照。' : '演示收藏使用馆藏公开图像作为干净主体。'}</p></div>
-      <div class="process-step"><strong>身份来源 · ${work.status}</strong><p>作者、作品名与年代保留来源状态，后续修改不会覆盖展签原文。</p></div>
+      ${realOriginalCount ? `<div class="process-step"><strong>${copyText("现场原片已保留")}</strong><p>${copyText(message("{0} 张照片作为这件作品的原始证据，不会被处理图替代。", realOriginalCount))}</p></div>` : ''}
+      <div class="process-step"><strong>${copyText(work.corrected ? '四点透视校正' : '主体图已确认')}</strong><p>${copyText(work.corrected ? '处理图由当前作品主体生成，可随时回到原片对照。' : '演示收藏使用馆藏公开图像作为干净主体。')}</p></div>
+      <div class="process-step"><strong>${copyText(message("身份来源 · {0}", work.status))}</strong><p>${copyText("作者、作品名与年代保留来源状态，后续修改不会覆盖展签原文。")}</p></div>
     </div>`;
   } else {
     const { originalTitle, artistEn } = labelFieldValues(work);
     tabContent = `<dl class="metadata-list">
-      ${originalTitle ? `<div><dt>原始题名</dt><dd>${escapeHTML(originalTitle)}</dd></div>` : ''}
-      ${artistEn ? `<div><dt>作者外文名</dt><dd>${escapeHTML(artistEn)}</dd></div>` : ''}
-      <div><dt>创作年代</dt><dd>${escapeHTML(work.year || '年代未知')}</dd></div>
-      <div><dt>媒介</dt><dd>${escapeHTML(work.medium || '待确认')}</dd></div>
-      ${work.labelText ? `<div><dt>展签原文</dt><dd style="white-space:pre-wrap">${escapeHTML(work.labelText)}</dd></div>` : ''}
-      ${museum ? (visitDate ? `<div><dt>拍摄日期</dt><dd>${visitDate}</dd></div>` : '') : '<div><dt>观看记录</dt><dd>欧洲绘画 · 演示收藏<br>2026.11.18</dd></div>'}
-      <div><dt>${museum ? '现场原片' : '现场证据'}</dt><dd>${realOriginalCount} 张照片</dd></div>
-    </dl><div class="detail-label-footer"><span class="source-badge">✓ ${work.status}</span><p id="detailLabelStatus" role="status"></p><button class="text-button" type="button" data-edit-label>编辑展签</button></div>`;
+      ${originalTitle ? `<div><dt>${copyText("原始题名")}</dt><dd>${escapeHTML(originalTitle)}</dd></div>` : ''}
+      ${artistEn ? `<div><dt>${copyText("作者外文名")}</dt><dd>${escapeHTML(artistEn)}</dd></div>` : ''}
+      <div><dt>${copyText("创作年代")}</dt><dd>${copyText(work.year && (work.year !== '年代未知' || work.fieldSources?.year) ? rawCopy(work.year) : '年代未知')}</dd></div>
+      <div><dt>${copyText("媒介")}</dt><dd>${copyText(!work.medium ? '待确认' : seedFor(work)?.medium === work.medium && work.fieldSources?.medium !== 'manual' ? work.medium : rawCopy(work.medium))}</dd></div>
+      ${work.labelText ? `<div><dt>${copyText("展签原文")}</dt><dd style="white-space:pre-wrap">${escapeHTML(work.labelText)}</dd></div>` : ''}
+      ${museum ? (visitDate ? `<div><dt>${copyText("拍摄日期")}</dt><dd>${visitDate}</dd></div>` : '') : `<div><dt>${copyText("观看记录")}</dt><dd>${copyText("欧洲绘画 · 演示收藏")}<br>2026.11.18</dd></div>`}
+      <div><dt>${copyText(museum ? '现场原片' : '现场证据')}</dt><dd>${copyText(message("{0} 张照片", realOriginalCount))}</dd></div>
+    </dl><div class="detail-label-footer"><span class="source-badge">✓ ${copyText(work.status || "待确认")}</span><p id="detailLabelStatus" role="status"></p><button class="text-button" type="button" data-edit-label>${copyText("编辑展签")}</button></div>`;
   }
   $('#detailContent').innerHTML = `
     <div class="detail-shell ${state.zen ? 'is-zen' : ''}">
-      <header class="detail-topbar"><span class="detail-breadcrumb"><span class="retro-copy">COLLECTION 01 / </span>${work.id}</span><button class="icon-button" data-detail-close aria-label="关闭作品详情">×</button></header>
+      <header class="detail-topbar"><span class="detail-breadcrumb"><span class="retro-copy">COLLECTION 01 / </span>${work.id}</span><div class="dialog-tools">${languageSwitch()}<button class="icon-button" data-detail-close ${copyAttribute("aria-label", "关闭作品详情")}>×</button></div></header>
       <div class="detail-main">
-        <div class="detail-visual"><figure class="detail-artboard"><img src="${work.image}" alt="${escapeHTML(work.title)}"><span class="detail-visual-number">${work.id.slice(-2)}</span></figure><button class="icon-button zen-exit" data-zen aria-label="退出全屏欣赏">×</button></div>
+        <div class="detail-visual"><figure class="detail-artboard"><img src="${work.image}" ${copyAttribute('alt', displayTitle(work))}><span class="detail-visual-number">${work.id.slice(-2)}</span></figure><button class="icon-button zen-exit" data-zen ${copyAttribute("aria-label", "退出全屏欣赏")}>×</button></div>
         <aside class="detail-info">
           <p class="eyebrow">${work.id} · THE ARTWORK</p>
-          <h2>${escapeHTML(work.title)}</h2>
-          <p class="detail-artist">${escapeHTML(displayArtist(work))}</p>
-          ${state.editingLabel ? '' : `<div class="detail-tabs">${[['work', '作品信息'], ['evidence', '现场证据'], ['record', '处理记录']].map(([tab, label]) => `<button data-detail-tab="${tab}" class="${state.detailTab === tab ? 'is-active' : ''}">${label}</button>`).join('')}</div>`}
+          <h2 id="detailWorkTitle">${copyText(displayTitle(work))}</h2>
+          <p class="detail-artist">${copyText(displayArtist(work))}</p>
+          ${state.editingLabel ? '' : `<div class="detail-tabs">${[['work', '作品信息'], ['evidence', '现场证据'], ['record', '处理记录']].map(([tab, label]) => `<button data-detail-tab="${tab}" class="${state.detailTab === tab ? 'is-active' : ''}">${copyText(label)}</button>`).join('')}</div>`}
           ${tabContent}
-          ${state.editingLabel ? '' : `<div class="detail-actions"><button class="button button-primary detail-primary-action" data-zen>全屏欣赏</button>${work.evidence?.some((photo) => photo.role === 'subject') ? '<button class="button button-quiet detail-edit-action" data-reedit-work>重新整理 / 校正</button>' : ''}<button class="detail-return-action" data-detail-close>← 返回作品库</button></div>`}
+          ${state.editingLabel ? '' : `<div class="detail-actions"><button class="button button-primary detail-primary-action" data-zen>${copyText("全屏欣赏")}</button>${work.evidence?.some((photo) => photo.role === 'subject') ? `<button class="button button-quiet detail-edit-action" data-reedit-work>${copyText("重新整理 / 校正")}</button>` : ''}<button class="detail-return-action" data-detail-close>${copyText("← 返回作品库")}</button></div>`}
         </aside>
       </div>
     </div>`;
@@ -1489,7 +1534,7 @@ function openDetail(workId) {
 function closeDetailLabelEditor(message = '') {
   state.editingLabel = false;
   renderDetail();
-  $('#detailLabelStatus').textContent = message;
+  setCopy($('#detailLabelStatus'), message);
   $('[data-edit-label]').focus();
 }
 
@@ -1517,7 +1562,7 @@ async function saveDetailLabel(form) {
   }
   const error = form.querySelector('[role="alert"]');
   if (!persistenceReady || replacingLibrary) {
-    error.textContent = '本地存储暂不可用，展签还未保存。';
+    setCopy(error, '本地存储暂不可用，展签还未保存。');
     error.hidden = false;
     return;
   }
@@ -1542,7 +1587,7 @@ async function saveDetailLabel(form) {
     state.works = state.works.map((item) => item === updatedWork ? work : item);
     if (draft) Object.assign(draft, previousDraftLabel);
     fieldset.disabled = false;
-    error.textContent = '展签保存失败，请重试。';
+    setCopy(error, '展签保存失败，请重试。');
     error.hidden = false;
     return;
   }
@@ -1554,11 +1599,11 @@ function renderEvidenceViewer() {
   const work = state.works.find((item) => item.id === state.detailWorkId);
   const photo = getWorkEvidence(work).find((item) => item.id === state.detailEvidencePhotoId);
   if (!work || !photo) return;
-  $('#evidenceViewerTitle').textContent = `${work.id} · ${photoRoleText(photo)}`;
-  $('#evidenceSourceNote').textContent = work.evidence?.length ? '这是未经处理的真实输入照片' : '演示作品图 · 这条预置数据没有现场原片';
+  setCopy($('#evidenceViewerTitle'), message('{0} · {1}', rawCopy(work.id), photoRoleText(photo)));
+  setCopy($('#evidenceSourceNote'), work.evidence?.length ? '这是未经处理的真实输入照片' : '演示作品图 · 这条预置数据没有现场原片');
   $('#evidenceViewerImage').src = photo.src;
   $('#evidenceViewerStage').classList.toggle('is-original-size', state.evidenceZoom);
-  $('#evidenceZoomButton').textContent = state.evidenceZoom ? '适应屏幕' : '查看原始尺寸';
+  setCopy($('#evidenceZoomButton'), state.evidenceZoom ? '适应屏幕' : '查看原始尺寸');
   $('#reeditEvidenceButton').hidden = photo.role !== 'subject' || !work.evidence?.length;
 }
 
@@ -1575,8 +1620,8 @@ function renderShareLabelTargets() {
   if (!source) return;
   const targets = state.groups.filter((group) => group.id !== source.groupId);
   $('#shareLabelTargetList').innerHTML = targets.length ? targets.map((group) => `
-    <label class="share-target"><input type="checkbox" data-share-target="${group.id}" ${state.shareLabelTargets.has(group.id) ? 'checked' : ''}><span><strong>${group.id} · ${escapeHTML(group.metadata.title || '未命名作品')}</strong><small>${group.photos.length} 张照片 · ${groupStatus(group).text}</small></span></label>`).join('') : '<p class="group-empty">当前没有其他作品分组</p>';
-  $('#shareLabelCount').textContent = state.shareLabelTargets.size ? `将跟随 ${state.shareLabelTargets.size} 件作品` : '尚未选择作品';
+    <label class="share-target"><input type="checkbox" data-share-target="${group.id}" ${state.shareLabelTargets.has(group.id) ? 'checked' : ''}><span><strong>${group.id} · ${copyText(group.metadata.title ? rawCopy(group.metadata.title) : '未命名作品')}</strong><small>${copyText(message("{0} 张照片 · {1}", group.photos.length, groupStatus(group).text))}</small></span></label>`).join('') : `<p class="group-empty">${copyText("当前没有其他作品分组")}</p>`;
+  setCopy($('#shareLabelCount'), state.shareLabelTargets.size ? message("将跟随 {0} 件作品", state.shareLabelTargets.size) : '尚未选择作品');
   $('#confirmShareLabel').disabled = state.shareLabelTargets.size === 0;
 }
 
@@ -1635,7 +1680,7 @@ function shareLabelWithTargets() {
   state.saveReview = false;
   renderOrganizer();
   schedulePersistence();
-  showToast(`同一张展签已跟随 ${sharedCount} 件作品，原始文件仍只保存一份`);
+  showToast(message("同一张展签已跟随 {0} 件作品，原始文件仍只保存一份", sharedCount));
 }
 
 async function startReedit(workId, photoId = null) {
@@ -1698,10 +1743,10 @@ function hasValidCorrectionOrder(points, image) {
 
 function setCorrectionOrderHint(blockedHandle = null) {
   const text = blockedHandle
-    ? `请把 ${blockedHandle.getAttribute('aria-label')} 留在对应方向，避免画面翻转。`
+    ? message("请把 {0} 留在对应方向，避免画面翻转。", blockedHandle.dataset.copyAriaLabel)
     : defaultCorrectionHint;
-  if (correctionHint.textContent === text) return;
-  correctionHint.textContent = text;
+  if (correctionHint.textContent === formatCopy(text)) return;
+  setCopy(correctionHint, text);
   correctionHint.classList.toggle('is-order-blocked', Boolean(blockedHandle));
   correctionHandles.forEach((handle) => handle.classList.toggle('is-order-blocked', handle === blockedHandle));
 }
@@ -1789,7 +1834,7 @@ function showCorrectionDialog() {
   const mode = state.correction.mode;
   correctionDialog.dataset.mode = mode;
   $('#correctionKicker').textContent = mode === 'label' ? 'LABEL OCR' : 'MANUAL RECTIFICATION';
-  correctionImage.alt = mode === 'label' ? '待框选展签的照片' : '待校正的作品主体照片';
+  setCopy(correctionImage, mode === 'label' ? '待框选展签的照片' : '待校正的作品主体照片', 'alt');
   setCorrectionOrderHint();
   lockBackground();
   if (document.documentElement.dataset.theme === 'museum') {
@@ -1812,7 +1857,7 @@ async function initializeCorrectionFrames(photo) {
   let status = '已自动定位作品边界，请核对并微调';
   // Refresh the reset target for uploaded photos, even when reopening previously saved manual points.
   if (!valid(initialFrames.art) || !valid(initialFrames.frame)) {
-    $('#detectionStatus').textContent = '正在自动估计作品边界…';
+    setCopy($('#detectionStatus'), '正在自动估计作品边界…');
     const detected = await detectArtworkFrames(correction.sourceImage);
     initialFrames = { art: detected.artPoints, frame: detected.framePoints };
     if (detected.detection === 'fallback') status = '未能可靠识别边界，已用原片范围起框，请手动调整';
@@ -1829,8 +1874,8 @@ async function initializeCorrectionFrames(photo) {
   correction.initialFrames = initialFrames;
   correction.initialStatus = status;
   $('#includeFrame').checked = correction.includeFrame;
-  $('#detectionStatus').textContent = savedPoints ? '已恢复上次校正角点，可继续微调'
-    : hadSavedPoints ? `上次角点顺序异常。${status}` : status;
+  setCopy($('#detectionStatus'), savedPoints ? '已恢复上次校正角点，可继续微调'
+    : hadSavedPoints ? message("上次角点顺序异常。{0}", status) : status);
   $('#applyCorrection').disabled = false;
   updateCorrectionPoints();
 }
@@ -1841,19 +1886,19 @@ async function initializeLabelRegion(photo) {
   let points = photo.labelPoints;
   let status = '已恢复上次展签区域，可继续微调';
   if (!hasValidCorrectionOrder(points, correction.sourceImage)) {
-    $('#detectionStatus').textContent = '正在估计展签区域…';
+    setCopy($('#detectionStatus'), '正在估计展签区域…');
     const detected = await detectArtworkFrames(correction.sourceImage);
     points = detected.framePoints;
     status = detected.detection === 'auto'
       ? '已建议展签区域，请核对四角。'
       : '未能可靠识别展签，请手动框选文字区域';
-    if (photo.labelPoints) status = `上次角点顺序异常。${status}`;
+    if (photo.labelPoints) status = message("上次角点顺序异常。{0}", status);
   }
   if (state.correction !== correction || !correctionDialog.open) return;
   correction.points = clonePoints(points);
   correction.initialFrames = { art: points, frame: points };
   correction.frames = { art: clonePoints(points), frame: clonePoints(points) };
-  $('#detectionStatus').textContent = status;
+  setCopy($('#detectionStatus'), status);
   $('#applyCorrection').disabled = false;
   updateCorrectionPoints();
 }
@@ -1877,13 +1922,13 @@ function openLabelCorrection() {
     initialFrames: null,
   };
   $('#correctionWorkId').textContent = `LABEL ${group.id}`;
-  $('#correctionTitle').textContent = '框选展签，再识别文字。';
-  $('#correctionPanelTitle').textContent = '展签区域';
-  $('#correctionDescription').textContent = '框住展签文字，尽量避开画作、墙面和其他标签。';
+  setCopy($('#correctionTitle'), '框选展签，再识别文字。');
+  setCopy($('#correctionPanelTitle'), '展签区域');
+  setCopy($('#correctionDescription'), '框住展签文字，尽量避开画作、墙面和其他标签。');
   $('#frameOption').hidden = true;
-  $('#applyCorrection').innerHTML = '识别此区域 <span>→</span>';
-  $('#processingNote').textContent = '区域预处理与 OCR 均在当前浏览器内完成';
-  $('#detectionStatus').textContent = '正在准备展签区域…';
+  $('#applyCorrection').innerHTML = `${copyText("识别此区域")} <span>→</span>`;
+  setCopy($('#processingNote'), '区域预处理与 OCR 均在当前浏览器内完成');
+  setCopy($('#detectionStatus'), '正在准备展签区域…');
   $('#applyCorrection').disabled = true;
   correctionImage.onload = async () => {
     if (!state.correction) return;
@@ -1914,15 +1959,15 @@ function openCorrection() {
     initialFrames: null,
   };
   $('#correctionWorkId').textContent = `WORK ${group.id}`;
-  $('#correctionTitle').textContent = document.documentElement.dataset.theme === 'museum'
+  setCopy($('#correctionTitle'), document.documentElement.dataset.theme === 'museum'
     ? '把现场照片还原成画作。'
-    : '把现场照片，还原成作品。';
-  $('#correctionPanelTitle').textContent = '四点透视校正';
-  $('#correctionDescription').textContent = '保留作品，去掉墙面与拍摄角度。原片不会被修改。';
+    : '把现场照片，还原成作品。');
+  setCopy($('#correctionPanelTitle'), '四点透视校正');
+  setCopy($('#correctionDescription'), '保留作品，去掉墙面与拍摄角度。原片不会被修改。');
   $('#frameOption').hidden = false;
-  $('#applyCorrection').innerHTML = '应用校正 <span>→</span>';
-  $('#processingNote').textContent = '自动定位与透视计算均在当前浏览器内完成';
-  $('#detectionStatus').textContent = '正在准备作品边界…';
+  $('#applyCorrection').innerHTML = `${copyText("应用校正")} <span>→</span>`;
+  setCopy($('#processingNote'), '自动定位与透视计算均在当前浏览器内完成');
+  setCopy($('#detectionStatus'), '正在准备作品边界…');
   $('#applyCorrection').disabled = true;
   correctionImage.onload = async () => {
     if (!state.correction) return;
@@ -1938,17 +1983,18 @@ async function runOcr(group, photo, source, language) {
   if (labelRecognitionProgress.has(group)) return;
   state.ocrLanguage = language;
   group.ocrError = null;
+  labelRecognitionErrors.delete(group);
   const viewShowsGroup = () => state.groups.find((item) => item.id === state.activeGroupId) === group;
   const photoStillInGroup = () => state.groups.includes(group) && group.photos.includes(photo) && photoHasLabel(photo);
   labelRecognitionProgress.set(group, '正在准备展签识别…');
   if (viewShowsGroup()) renderInspector();
   try {
-    const result = await recognizeLabel(photo, language, (message) => {
-      if (message.status !== 'recognizing text') return;
-      const progress = `正在识别文字 ${Math.round((message.progress || 0) * 100)}%`;
+    const result = await recognizeLabel(photo, language, (recognition) => {
+      if (recognition.status !== 'recognizing text') return;
+      const progress = message("正在识别文字 {0}%", Math.round((recognition.progress || 0) * 100));
       labelRecognitionProgress.set(group, progress);
       const status = viewShowsGroup() && $('#ocrProgress');
-      if (status) status.textContent = progress;
+      if (status) setCopy(status, progress);
     }, { source, preprocess: true });
     if (!photoStillInGroup()) return;
     group.ocrAttempted = true;
@@ -1965,7 +2011,11 @@ async function runOcr(group, photo, source, language) {
       group.ocrError = '没有识别到清晰文字，可调整区域或换语言重试。';
     }
   } catch (error) {
-    if (photoStillInGroup()) group.ocrError = `识别失败：${error.message || '语言包或图片处理失败'}，可调整区域后重试。`;
+    if (photoStillInGroup()) {
+      const copy = message('识别失败：{0}，可调整区域后重试。', errorCopy(error));
+      labelRecognitionErrors.set(group, copy);
+      group.ocrError = formatCopy(copy, 'zh-CN');
+    }
   } finally {
     labelRecognitionProgress.delete(group);
     if (viewShowsGroup()) renderInspector();
@@ -2011,7 +2061,7 @@ function homographyToSource(destination, source) {
 }
 
 function warpPerspective(image, points) {
-  if (!hasValidCorrectionOrder(points, image)) throw new Error('请按 01 左上、02 右上、03 右下、04 左下重新框选。');
+  if (!hasValidCorrectionOrder(points, image)) throw new CopyError('请按 01 左上、02 右上、03 右下、04 左下重新框选。');
   const sourceWidth = image.naturalWidth;
   const sourceHeight = image.naturalHeight;
   const sourcePoints = points.map((point) => [point.x * sourceWidth / 100, point.y * sourceHeight / 100]);
@@ -2020,7 +2070,7 @@ function warpPerspective(image, points) {
   const outputWidth = Math.round(Math.min(1000, Math.max(400, widthEstimate)));
   const outputHeight = Math.round(Math.min(1200, Math.max(400, outputWidth * heightEstimate / Math.max(widthEstimate, 1))));
   const coefficients = homographyToSource([[0, 0], [outputWidth - 1, 0], [outputWidth - 1, outputHeight - 1], [0, outputHeight - 1]], sourcePoints);
-  if (!coefficients) throw new Error('无法根据当前角点计算透视');
+  if (!coefficients) throw new CopyError('无法根据当前角点计算透视');
   const sourceCanvas = document.createElement('canvas');
   sourceCanvas.width = sourceWidth;
   sourceCanvas.height = sourceHeight;
@@ -2073,7 +2123,7 @@ async function applyCorrection() {
   hideCorrectionLoupe();
   const button = $('#applyCorrection');
   button.disabled = true;
-  $('#processingNote').textContent = correction.mode === 'label' ? '正在截取展签区域…' : '正在逐像素重建作品…';
+  setCopy($('#processingNote'), correction.mode === 'label' ? '正在截取展签区域…' : '正在逐像素重建作品…');
   await new Promise((resolve) => setTimeout(resolve, 60));
   if (!correctionDialog.open || state.correction !== correction) return;
   try {
@@ -2111,9 +2161,9 @@ async function applyCorrection() {
     correctionDialog.close();
     renderOrganizer();
     schedulePersistence();
-    showToast(`${group.id} 已生成校正图，可在右侧对照现场原片`);
+    showToast(message("{0} 已生成校正图，可在右侧对照现场原片", group.id));
   } catch (error) {
-    $('#processingNote').textContent = error.message;
+    setCopy($('#processingNote'), errorCopy(error));
     button.disabled = false;
   }
 }
@@ -2134,7 +2184,7 @@ async function refreshStorageQuota() {
   const note = $('#storageQuotaNote');
   note.classList.toggle('is-low', Boolean(estimate?.low));
   const warning = estimate?.low ? '用量已接近配额，建议先检查可回收图片。' : '';
-  note.textContent = estimate ? `以上是浏览器估算的站点用量。${warning}` : '当前浏览器暂未提供配额估算。';
+  setCopy(note, estimate ? message("以上是浏览器估算的站点用量。{0}", warning) : '当前浏览器暂未提供配额估算。');
 }
 
 function setStorageBusy(busy) {
@@ -2148,9 +2198,9 @@ async function openStorage() {
   if (storageDialog.open || storageBusy) return;
   inspectedAssets = [];
   $('#reclaimStorage').hidden = true;
-  $('#storageResult').textContent = persistenceReady
+  setCopy($('#storageResult'), persistenceReady
     ? '检查作品库和整理分组已不再引用的本地图片。'
-    : '作品库暂时无法读取，回收不可用。';
+    : '作品库暂时无法读取，回收不可用。');
   setStorageBusy(false);
   storageDialog.showModal();
   lockBackground();
@@ -2163,17 +2213,17 @@ async function inspectStorage() {
   inspectedAssets = [];
   const reclaim = $('#reclaimStorage');
   reclaim.hidden = true;
-  $('#storageResult').textContent = '正在检查图片引用…';
+  setCopy($('#storageResult'), '正在检查图片引用…');
   try {
     const { ids, bytes } = await scanUnusedAssets(state);
     inspectedAssets = ids;
     reclaim.hidden = ids.length === 0;
-    reclaim.textContent = `回收 ${ids.length} 张图片`;
-    $('#storageResult').textContent = ids.length
-      ? `可回收 ${ids.length} 张未引用图片，约 ${formatBytes(bytes)}。`
-      : '没有可回收的图片。';
+    setCopy(reclaim, message("回收 {0} 张图片", ids.length));
+    setCopy($('#storageResult'), ids.length
+      ? message("可回收 {0} 张未引用图片，约 {1}。", ids.length, formatBytes(bytes))
+      : '没有可回收的图片。');
   } catch (error) {
-    $('#storageResult').textContent = `检查未完成。${error.message}`;
+    setCopy($('#storageResult'), message("检查未完成。{0}", errorCopy(error)));
   } finally {
     setStorageBusy(false);
   }
@@ -2182,17 +2232,17 @@ async function inspectStorage() {
 async function reclaimStorage() {
   if (storageBusy || !persistenceReady || !inspectedAssets.length) return;
   setStorageBusy(true);
-  $('#storageResult').textContent = '正在复核引用并回收图片…';
+  setCopy($('#storageResult'), '正在复核引用并回收图片…');
   try {
     const { removed, bytes, skipped, failed } = await reclaimUnusedAssets(state, inspectedAssets);
     inspectedAssets = [];
     $('#reclaimStorage').hidden = true;
-    const skippedNote = skipped ? ` ${skipped} 张已被引用或已处理，已跳过。` : '';
-    const failedNote = failed ? ` ${failed} 张未能全部回收，可以重新检查。` : '';
-    $('#storageResult').textContent = `已回收 ${removed} 张图片，约 ${formatBytes(bytes)}。${skippedNote}${failedNote}`;
+    const skippedNote = skipped ? message(" {0} 张已被引用或已处理，已跳过。", skipped) : '';
+    const failedNote = failed ? message(" {0} 张未能全部回收，可以重新检查。", failed) : '';
+    setCopy($('#storageResult'), message("已回收 {0} 张图片，约 {1}。{2}{3}", removed, formatBytes(bytes), skippedNote, failedNote));
     await refreshStorageQuota();
   } catch (error) {
-    $('#storageResult').textContent = `回收未完成。${error.message}`;
+    setCopy($('#storageResult'), message("回收未完成。{0}", errorCopy(error)));
   } finally {
     setStorageBusy(false);
   }
@@ -2208,26 +2258,26 @@ function updateBackupProgress(progress) {
     bar.removeAttribute('value');
   }
   const labels = {
-    collect: `正在读取图片 ${progress.current || 0}`,
-    verify: `正在校验图片 ${progress.current} / ${progress.total}`,
-    pack: `正在打包图片 ${progress.current} / ${progress.total}`,
-    restore: `正在恢复图片 ${progress.current} / ${progress.total}`,
+    collect: message("正在读取图片 {0}", progress.current || 0),
+    verify: message("正在校验图片 {0} / {1}", progress.current, progress.total),
+    pack: message("正在打包图片 {0} / {1}", progress.current, progress.total),
+    restore: message("正在恢复图片 {0} / {1}", progress.current, progress.total),
   };
-  $('#backupProgressText').textContent = labels[progress.phase] || '正在处理备份…';
+  setCopy($('#backupProgressText'), labels[progress.phase] || '正在处理备份…');
 }
 
 function beginBackupOperation(title, description) {
   backupBusy = true;
   backupController = new AbortController();
-  $('#backupTitle').textContent = title;
-  $('#backupDescription').textContent = description;
+  setCopy($('#backupTitle'), title);
+  setCopy($('#backupDescription'), description);
   $('#backupStats').hidden = true;
   $('#backupError').hidden = true;
   $('#confirmBackup').hidden = true;
   $('#backupProgress').hidden = false;
   $('#backupProgressBar').removeAttribute('value');
-  $('#backupProgressText').textContent = '正在准备…';
-  $('#cancelBackup').textContent = '取消';
+  setCopy($('#backupProgressText'), '正在准备…');
+  setCopy($('#cancelBackup'), '取消');
   if (!backupDialog.open) {
     backupDialog.showModal();
     lockBackground();
@@ -2241,13 +2291,13 @@ function finishBackupOperation() {
 
 function showBackupError(error) {
   finishBackupOperation();
-  $('#backupTitle').textContent = '备份操作未完成';
-  $('#backupDescription').textContent = '现有作品库没有被修改。你可以关闭窗口后重试。';
+  setCopy($('#backupTitle'), '备份操作未完成');
+  setCopy($('#backupDescription'), '现有作品库没有被修改。你可以关闭窗口后重试。');
   $('#backupProgress').hidden = true;
   $('#confirmBackup').hidden = true;
-  $('#backupError').textContent = error.message;
+  setCopy($('#backupError'), errorCopy(error));
   $('#backupError').hidden = false;
-  $('#cancelBackup').textContent = '关闭';
+  setCopy($('#cancelBackup'), '关闭');
 }
 
 function closeBackupOperation() {
@@ -2273,7 +2323,7 @@ async function exportArchive() {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     finishBackupOperation();
     closeBackupOperation();
-    showToast(`完整备份已导出 · ${manifest.workCount} 件作品 · ${manifest.assetCount} 张图片`);
+    showToast(message("完整备份已导出 · {0} 件作品 · {1} 张图片", manifest.workCount, manifest.assetCount));
   } catch (error) {
     if (error.name === 'AbortError') {
       finishBackupOperation();
@@ -2292,16 +2342,16 @@ async function selectBackupFile(file) {
     });
     finishBackupOperation();
     const { manifest } = pendingBackup;
-    $('#backupTitle').textContent = '确认恢复这份备份？';
-    $('#backupDescription').textContent = `当前浏览器有 ${state.works.length} 件作品，备份中有 ${manifest.workCount} 件。恢复会替换当前作品库；如需保留现状，请先取消并导出当前备份。`;
-    $('#backupWorkCount').textContent = `${manifest.workCount} 件`;
-    $('#backupGroupCount').textContent = `${manifest.groupCount} 组`;
-    $('#backupAssetCount').textContent = `${manifest.assetCount} 张`;
+    setCopy($('#backupTitle'), '确认恢复这份备份？');
+    setCopy($('#backupDescription'), message("当前浏览器有 {0} 件作品，备份中有 {1} 件。恢复会替换当前作品库；如需保留现状，请先取消并导出当前备份。", state.works.length, manifest.workCount));
+    setCopy($('#backupWorkCount'), message("{0} 件", manifest.workCount));
+    setCopy($('#backupGroupCount'), message("{0} 组", manifest.groupCount));
+    setCopy($('#backupAssetCount'), message("{0} 张", manifest.assetCount));
     $('#backupByteSize').textContent = formatBytes(manifest.totalBytes);
     $('#backupStats').hidden = false;
     $('#backupProgress').hidden = true;
     $('#confirmBackup').hidden = false;
-    $('#cancelBackup').textContent = '取消';
+    setCopy($('#cancelBackup'), '取消');
   } catch (error) {
     pendingBackup = null;
     if (error.name === 'AbortError') {
@@ -2330,7 +2380,7 @@ async function confirmBackupRestore() {
     finishBackupOperation();
     closeBackupOperation();
     renderLibrary();
-    showToast(`恢复完成 · ${restored.works.length} 件作品 · ${restored.groups.length} 个整理分组`);
+    showToast(message("恢复完成 · {0} 件作品 · {1} 个整理分组", restored.works.length, restored.groups.length));
   } catch (error) {
     if (error.name === 'AbortError') {
       finishBackupOperation();
@@ -2442,7 +2492,7 @@ $('#photoContextMenu').addEventListener('click', (event) => {
 });
 document.addEventListener('click', (event) => {
   if (Date.now() < suppressPhotoClickUntil) return;
-  if (!$('#photoContextMenu').hidden && !event.target.closest('#photoContextMenu')) closePhotoContextMenu();
+  if (!$('#photoContextMenu').hidden && !event.target.closest('#photoContextMenu, .language-switch')) closePhotoContextMenu();
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') closePhotoContextMenu();
@@ -2565,7 +2615,7 @@ inspector.addEventListener('click', async (event) => {
     }
     renderOrganizer();
     schedulePersistence();
-    showToast(`已指定为${ROLE_LABELS[role]}`);
+    showToast(message("已指定为{0}", ROLE_LABELS[role]));
   }
   const previewMode = event.target.closest('[data-preview-mode]');
   if (previewMode) {
@@ -2748,7 +2798,7 @@ $('#resetPoints').addEventListener('click', () => {
   const mode = state.correction.includeFrame ? 'frame' : 'art';
   state.correction.points = clonePoints(state.correction.initialFrames[mode]);
   state.correction.frames[mode] = clonePoints(state.correction.points);
-  if (state.correction.initialStatus) $('#detectionStatus').textContent = state.correction.initialStatus;
+  if (state.correction.initialStatus) setCopy($('#detectionStatus'), state.correction.initialStatus);
   setCorrectionOrderHint();
   updateCorrectionPoints();
 });
@@ -2756,7 +2806,7 @@ correctionHandles.forEach((handle) => handle.addEventListener('pointerdown', (ev
   if (!event.isPrimary || event.button !== 0 || dragCorner !== null || $('#applyCorrection').disabled) return;
   dragCorner = Number(handle.dataset.corner);
   handle.setPointerCapture(event.pointerId);
-  $('#correctionLoupeCaption').textContent = `3× · ${handle.getAttribute('aria-label')}`;
+  setCopy($('#correctionLoupeCaption'), message('3× · {0}', handle.dataset.copyAriaLabel));
   updateCorrectionLoupe(event.clientX, event.clientY);
   event.preventDefault();
 }));
@@ -2779,7 +2829,7 @@ correctionStage.addEventListener('lostpointercapture', finishCornerDrag);
 $('#applyCorrection').addEventListener('click', applyCorrection);
 window.addEventListener('resize', fitCorrectionStage);
 window.addEventListener('resize', queueMasonryLayout);
-document.addEventListener('themechange', () => {
+document.addEventListener('languagechange', () => {
   queueMasonryLayout();
   requestAnimationFrame(fitCorrectionStage);
   if (document.fonts) requestAnimationFrame(() => document.fonts.ready.then(queueMasonryLayout));

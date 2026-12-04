@@ -103,14 +103,17 @@ export async function probeThemes({ browser, base, watch, pass }) {
     });
     watch(page);
     await page.goto(base, { waitUntil: 'networkidle' });
-    const picker = page.getByRole('switch', { name: '美术馆主题' });
+    const picker = page.locator('.sidebar .language-switch');
     assert.equal(await picker.getAttribute('aria-checked'), 'false');
-    assert.equal(await page.locator('.sidebar').evaluate((element) => getComputedStyle(element).position), 'fixed');
-    await page.screenshot({ path: join(SHOTS, 'theme-retro-library.png') });
-    await picker.screenshot({ path: join(SHOTS, 'theme-switch-retro.png') });
-
+    assert.equal(await picker.getAttribute('aria-label'), '界面语言（英语）');
+    assert.equal(await page.locator('.sidebar').evaluate((element) => getComputedStyle(element).position), 'sticky');
     await picker.press('Space');
     assert.equal(await picker.getAttribute('aria-checked'), 'true');
+    assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+    assert.match(await page.locator('#libraryTitle').textContent(), /^Collection/);
+    assert.equal(await picker.getAttribute('aria-label'), 'Interface language (English)');
+    await picker.press('Enter');
+    assert.equal(await picker.getAttribute('aria-checked'), 'false');
     await page.waitForFunction(() => {
       const frame = document.querySelector('.artwork-image-wrap');
       return getComputedStyle(document.body).backgroundColor === 'rgb(248, 247, 243)'
@@ -180,7 +183,7 @@ export async function probeThemes({ browser, base, watch, pass }) {
     assert.ok(await page.locator('.ocr-block').isVisible());
     await page.screenshot({ path: join(SHOTS, 'theme-museum-organizer.png') });
     await checkMuseumLabelEntry(page, 'desktop');
-    pass('复古为默认，美术馆纸本顶栏、原色画作、详情与全屏欣赏可用，三款字体在本地加载');
+    pass('两种语言使用美术馆纸本顶栏、原色画作、详情与全屏欣赏可用，三款字体在本地加载');
 
     await page.locator('.main-nav [data-action="darkroom"]').click();
     await page.locator('#correctionDialog').waitFor();
@@ -236,20 +239,20 @@ export async function probeThemes({ browser, base, watch, pass }) {
     const original = await importedWork.locator('img').getAttribute('src');
 
     await picker.press('Enter');
-    assert.equal(await picker.getAttribute('aria-checked'), 'false');
+    assert.equal(await picker.getAttribute('aria-checked'), 'true');
     assert.equal(await importedWork.locator('img').getAttribute('src'), original);
-    assert.equal(await page.locator('.main-nav [data-action="darkroom"]').isVisible(), false);
-    await picker.click();
+    assert.equal(await page.locator('.main-nav [data-action="darkroom"]').isVisible(), true);
     await page.reload({ waitUntil: 'networkidle' });
     assert.equal(await picker.getAttribute('aria-checked'), 'true');
-    await importedWork.waitFor();
     assert.equal(await page.locator('#museumPhotoCount').textContent(), '1');
+    await picker.click();
+    await importedWork.waitFor();
     await importedWork.click();
     await checkLabelFooter(page, 'theme-museum-desktop-label-footer.png');
     await page.locator('[data-detail-tab="evidence"]').click();
     assert.equal(await page.locator('.evidence-item').count(), 1);
     await page.locator('.detail-topbar [data-detail-close]').click();
-    pass('暗房使用真实校正流程，导入、校正和入库跨主题共享，主题选择刷新后保留');
+    pass('暗房使用真实校正流程，导入、校正和入库跨语言共享，语言选择刷新后保留');
 
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await picker.isVisible(), true);
@@ -316,31 +319,21 @@ export async function probeThemes({ browser, base, watch, pass }) {
     assert.ok(await page.locator('#organizerView').isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     await page.setViewportSize({ width: 320, height: 760 });
-    await picker.scrollIntoViewIfNeeded();
     const switchBounds = await picker.boundingBox();
     assert.ok(switchBounds.x >= 0 && switchBounds.x + switchBounds.width <= 320);
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-    for (const checked of [true, false]) {
+    for (const checked of [false, true, false]) {
       const box = await picker.boundingBox();
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await page.getByRole('switch', { name: '美术馆主题', checked }).waitFor();
+      await page.locator(`.sidebar .language-switch[aria-checked="${checked}"]`).waitFor();
+      assert.ok(await page.locator('#organizerView').isVisible());
     }
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await page.locator('.main-nav [data-action="library"]').click();
-    for (const selector of ['.brand strong', '#libraryTitle']) {
-      const lines = await page.locator(selector).evaluate((element) => {
-        const textRanges = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
-        return textRanges.flatMap((node) => {
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          return [...range.getClientRects()];
-        }).length;
-      });
-      assert.equal(lines, 1, selector);
-    }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
     await page.setViewportSize({ width: 390, height: 844 });
-    pass('主题开关支持点击、触摸与键盘，320px 可操作并保留当前视图，复古标题保持整行');
+    pass('语言开关支持点击、触摸与键盘，320px 可操作并保留当前视图');
 
     await page.waitForFunction(() => document.querySelector('#saveStatus').textContent === '已保存到此浏览器');
     await page.evaluate(async () => {
@@ -357,7 +350,6 @@ export async function probeThemes({ browser, base, watch, pass }) {
       await writeSnapshot({ works, groups: [], meta: { filter: 'gogh' } });
     });
     await page.reload({ waitUntil: 'networkidle' });
-    await picker.click();
     const filters = page.locator('#authorFilters button');
     assert.deepEqual(await filters.allTextContents(), ['全部', '草间弥生', '莫兰迪', 'An Artist With A Long Name']);
     assert.equal(await filters.first().getAttribute('aria-pressed'), 'true');

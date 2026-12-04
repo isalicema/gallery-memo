@@ -1,36 +1,33 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="museum">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#1e2b26">
   <link rel="icon" type="image/svg+xml" sizes="any" href="./assets/favicon-museum.svg?v=2">
-  <title>看展备忘录</title>
-  <script src="./src/theme.js"></script>
+  <title data-copy="看展备忘录">看展备忘录</title>
   <link rel="stylesheet" href="./gallery-memo.css">
   <link rel="stylesheet" href="./museum-theme.css">
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar">
-      <button class="brand" data-action="library" aria-label="返回作品库">
+      <button class="brand" data-action="library" aria-label="返回作品库" data-copy-aria-label="返回作品库">
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span><strong>看展备忘录</strong><small class="retro-copy">AFTER THE GALLERY</small><small class="museum-copy">GALLERY MEMO</small></span>
+        <span><strong data-copy="看展备忘录">看展备忘录</strong><small class="retro-copy">AFTER THE GALLERY</small><small class="museum-copy">GALLERY MEMO</small></span>
       </button>
-      <nav class="main-nav" aria-label="主导航">
-        <button class="nav-item is-active" data-action="library"><span class="nav-index">01</span><span>作品库</span><span class="nav-count" id="workCount">6</span></button>
-        <button class="nav-item" data-action="organizer"><span class="nav-index">02</span><span>整理照片</span><span class="nav-dot"></span></button>
-        <button class="nav-item museum-copy" data-action="darkroom">暗房校正</button>
+      <nav class="main-nav" aria-label="主导航" data-copy-aria-label="主导航">
+        <button class="nav-item is-active" data-action="library"><span class="nav-index">01</span><span data-copy="作品库">作品库</span><span class="nav-count" id="workCount">6</span></button>
+        <button class="nav-item" data-action="organizer"><span class="nav-index">02</span><span data-copy="整理照片">整理照片</span><span class="nav-dot"></span></button>
+        <button class="nav-item museum-copy" data-action="darkroom" data-copy="暗房校正">暗房校正</button>
       </nav>
       <div class="sidebar-tools">
       <div class="sidebar-note">
         <span class="local-indicator"></span>
-        <p id="saveStatus">正在恢复本地作品库…</p>
-        <small>作品与图片保存在此浏览器<br>演示 OCR 不会上传图片</small>
+        <p id="saveStatus" data-copy="正在恢复本地作品库…">正在恢复本地作品库…</p>
+        <small><span data-copy="作品与图片保存在此浏览器">作品与图片保存在此浏览器</span><br><span data-copy="演示 OCR 不会上传图片">演示 OCR 不会上传图片</span></small>
       </div>
-      <button id="themeToggle" class="theme-switch" type="button" role="switch" aria-label="美术馆主题" aria-checked="false">
-        <span aria-hidden="true">复古</span><span aria-hidden="true">美术馆</span>
-      </button>
+      <span data-language-switch></span>
       </div>
       <p class="version-label retro-copy">V0 · INTERACTION STUDY</p>
     </aside>
@@ -40,192 +37,199 @@
         <header class="library-header reveal">
           <div>
             <p class="eyebrow"><span class="retro-copy">PRIVATE COLLECTION · 001</span><span class="museum-copy">PERSONAL ARCHIVE · AFTER THE GALLERY</span></p>
-            <h1 id="libraryTitle">作品库<span class="title-period retro-copy">。</span><span class="museum-copy">，<span class="title-phrase">每一件都是作品本身。</span></span></h1>
-            <p class="header-description"><span class="retro-copy">不再是照片与展签的队列。<br>每一件，都是作品本身。</span><span class="museum-copy">把看展拍下的画作、展签和现场照片，整理进自己的私人图录。</span></p>
+            <h1 id="libraryTitle"><span data-copy="作品库">作品库</span><span class="title-period retro-copy">。</span><span class="museum-copy"><span data-copy="，">，</span><span class="title-phrase" data-copy="每一件都是作品本身。">每一件都是作品本身。</span></span></h1>
+            <p class="header-description"><span class="retro-copy"><span data-copy="不再是照片与展签的队列。">不再是照片与展签的队列。</span><br><span data-copy="每一件，都是作品本身。">每一件，都是作品本身。</span></span><span class="museum-copy" data-copy="把看展拍下的画作、展签和现场照片，整理进自己的私人图录。">把看展拍下的画作、展签和现场照片，整理进自己的私人图录。</span></p>
           </div>
-          <button class="button button-primary" data-action="organizer"><span class="button-plus">＋</span> 整理新照片</button>
+          <button class="button button-primary" data-action="organizer"><span class="button-plus">＋</span> <span data-copy="整理新照片">整理新照片</span></button>
         </header>
 
         <div class="collection-strip reveal delay-1">
-          <div class="collection-identity"><span class="collection-number retro-copy">01</span><div class="retro-copy"><strong>欧洲绘画 · 演示收藏</strong><small>2026.11.18 — 2026.11.21</small></div><div class="museum-copy"><strong id="museumCollectionTitle">欧洲绘画 · 演示收藏</strong><small id="museumCollectionDate"></small></div></div>
-          <div class="collection-stat"><strong id="collectionWorks">6</strong><span>件作品</span></div>
-          <div class="collection-stat"><strong class="retro-copy">14</strong><strong class="museum-copy" id="museumPhotoCount">0</strong><span>张现场原片</span></div>
-          <div class="collection-actions"><button class="text-button" id="storageButton">本地存储</button><button class="text-button" id="importBackupButton">恢复备份</button><button class="text-button" id="exportButton">完整备份 <span>↗</span></button><input id="backupInput" type="file" accept=".zip,application/zip" hidden></div>
+          <div class="collection-identity"><span class="collection-number retro-copy">01</span><div class="retro-copy"><strong data-copy="欧洲绘画 · 演示收藏">欧洲绘画 · 演示收藏</strong><small>2026.11.18 — 2026.11.21</small></div><div class="museum-copy"><strong id="museumCollectionTitle" data-copy="欧洲绘画 · 演示收藏">欧洲绘画 · 演示收藏</strong><small id="museumCollectionDate"></small></div></div>
+          <div class="collection-stat"><strong id="collectionWorks">6</strong><span id="collectionWorksLabel" data-copy="件作品">件作品</span></div>
+          <div class="collection-stat"><strong class="retro-copy">14</strong><strong class="museum-copy" id="museumPhotoCount">0</strong><span id="collectionPhotosLabel" data-copy="张现场原片">张现场原片</span></div>
+          <div class="collection-actions"><button class="text-button" id="storageButton" data-copy="本地存储">本地存储</button><button class="text-button" id="importBackupButton" data-copy="恢复备份">恢复备份</button><button class="text-button" id="exportButton"><span data-copy="完整备份">完整备份</span> <span>↗</span></button><input id="backupInput" type="file" accept=".zip,application/zip" hidden></div>
         </div>
 
         <div class="library-toolbar reveal delay-2">
-          <label class="search-field"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="搜索作品或艺术家" aria-label="搜索作品或艺术家"></label>
-          <div class="filter-tabs" id="authorFilters" role="group" aria-label="按作者筛选">
-            <button type="button" class="is-active" data-filter="all" aria-pressed="true">全部</button>
+          <label class="search-field"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="搜索作品或艺术家" data-copy-placeholder="搜索作品或艺术家" aria-label="搜索作品或艺术家" data-copy-aria-label="搜索作品或艺术家"></label>
+          <div class="filter-tabs" id="authorFilters" role="group" aria-label="按作者筛选" data-copy-aria-label="按作者筛选">
+            <button type="button" class="is-active" data-filter="all" aria-pressed="true" data-copy="全部">全部</button>
           </div>
-          <div class="density-control" role="group" aria-label="网格密度">
-            <button class="is-active" data-density="3" aria-label="三列网格"><span class="grid-icon grid-three"></span></button>
-            <button data-density="2" aria-label="两列网格"><span class="grid-icon grid-two"></span></button>
+          <div class="density-control" role="group" aria-label="网格密度" data-copy-aria-label="网格密度">
+            <button class="is-active" data-density="3" aria-label="三列网格" data-copy-aria-label="三列网格"><span class="grid-icon grid-three" aria-hidden="true"></span><span class="density-label museum-copy" data-copy="三列">三列</span></button>
+            <button data-density="2" aria-label="两列网格" data-copy-aria-label="两列网格"><span class="grid-icon grid-two" aria-hidden="true"></span><span class="density-label museum-copy" data-copy="两列">两列</span></button>
           </div>
         </div>
 
         <div class="artwork-grid" id="artworkGrid"></div>
-        <p class="empty-state" id="emptyState" hidden>没有找到对应作品。试试搜索其他名字。</p>
+        <p class="empty-state" id="emptyState" hidden data-copy="没有找到对应作品。试试搜索其他名字。">没有找到对应作品。试试搜索其他名字。</p>
         <div class="library-load-status" id="libraryLoadStatus" aria-live="polite">
-          <span id="visibleSummary">共 6 件 · 已全部展开</span>
-          <span class="scroll-hint" id="scrollHint" hidden>继续向下滚动，展开更多 <i>↓</i></span>
+          <span id="visibleSummary" data-copy="共 6 件 · 已全部展开">共 6 件 · 已全部展开</span>
+          <span class="scroll-hint" id="scrollHint" hidden><span data-copy="继续向下滚动，展开更多">继续向下滚动，展开更多</span> <i>↓</i></span>
           <div class="scroll-sentinel" id="scrollSentinel" aria-hidden="true"></div>
-          <nav class="collection-pagination" id="collectionPagination" aria-label="收藏分页" hidden>
-            <button class="text-button" id="previousPage">← 上一页</button>
+          <nav class="collection-pagination" id="collectionPagination" aria-label="收藏分页" data-copy-aria-label="收藏分页" hidden>
+            <button class="text-button" id="previousPage" data-copy="← 上一页">← 上一页</button>
             <span id="pageIndicator">01 / 01</span>
-            <button class="button button-primary" id="nextPage">下一页 · 再展开 100 件 <span>→</span></button>
+            <button class="button button-primary" id="nextPage"><span data-copy="下一页 · 再展开 100 件">下一页 · 再展开 100 件</span> <span>→</span></button>
           </nav>
         </div>
-        <footer class="library-footer"><span>THE WORK, NOT THE CAMERA ROLL.</span><span>原片与证据，始终留在作品背后。</span></footer>
+        <footer class="library-footer"><span>THE WORK, NOT THE CAMERA ROLL.</span><span data-copy="原片与证据，始终留在作品背后。">原片与证据，始终留在作品背后。</span></footer>
       </section>
 
       <section id="organizerView" class="view organizer-view" aria-labelledby="organizerTitle" hidden>
         <header class="organizer-header">
           <div>
             <p class="eyebrow"><span class="retro-copy">NEW VISIT · BATCH 014</span><span class="museum-copy">CURATORIAL WORKBENCH</span></p>
-            <h1 id="organizerTitle">把照片，<br class="mobile-only-break retro-copy"><span class="title-phrase">整理成作品。</span></h1>
-            <p class="header-description">先确认拍摄对象，再校正透视。你只需修正系统提出的建议，检查照片。</p>
+            <h1 id="organizerTitle"><span data-copy="把照片，">把照片，</span><br class="mobile-only-break retro-copy"><span class="title-phrase" data-copy="整理成作品。">整理成作品。</span></h1>
+            <p class="header-description" data-copy="先确认拍摄对象，再校正透视。你只需修正系统提出的建议，检查照片。">先确认拍摄对象，再校正透视。你只需修正系统提出的建议，检查照片。</p>
           </div>
-          <button class="button button-quiet" data-action="library">返回作品库</button>
+          <button class="button button-quiet" data-action="library" data-copy="返回作品库">返回作品库</button>
         </header>
 
-        <ol class="stepper" aria-label="整理进度">
-          <li class="is-done is-action"><button id="importStepButton" type="button" title="导入更多照片"><span>01</span><div>导入<small id="photoStepCount">9 张照片</small></div></button></li>
-          <li class="is-current"><span>02</span><div>归组<small>确认作品关系</small></div></li>
-          <li><span>03</span><div>校正<small>恢复作品主体</small></div></li>
-          <li><span>04</span><div>入库<small>形成个人收藏</small></div></li>
+        <ol class="stepper" aria-label="整理进度" data-copy-aria-label="整理进度">
+          <li class="is-done is-action"><button id="importStepButton" type="button" title="导入更多照片" data-copy-title="导入更多照片"><span>01</span><div><span data-copy="导入">导入</span><small id="photoStepCount" data-copy="9 张照片">9 张照片</small></div></button></li>
+          <li class="is-current"><span>02</span><div><span data-copy="归组">归组</span><small data-copy="确认作品关系">确认作品关系</small></div></li>
+          <li><span>03</span><div><span data-copy="校正">校正</span><small data-copy="恢复作品主体">恢复作品主体</small></div></li>
+          <li><span>04</span><div><span data-copy="入库">入库</span><small data-copy="形成个人收藏">形成个人收藏</small></div></li>
         </ol>
 
         <div class="organizer-toolbar">
-          <div class="batch-summary"><span class="live-dot"></span><strong>时间分组建议</strong><span id="batchSummary">9 张照片 → 4 件作品</span></div>
+          <div class="batch-summary"><span class="live-dot"></span><strong data-copy="时间分组建议">时间分组建议</strong><span id="batchSummary" data-copy="9 张照片 → 4 件作品">9 张照片 → 4 件作品</span></div>
           <div class="toolbar-actions">
-            <button class="button button-small button-quiet" id="demoResetButton">重置演示</button>
-            <button class="button button-small button-quiet" id="uploadButton">导入照片</button>
+            <button class="button button-small button-quiet" id="demoResetButton" data-copy="重置演示">重置演示</button>
+            <button class="button button-small button-quiet" id="uploadButton" data-copy="导入照片">导入照片</button>
             <input id="fileInput" type="file" accept="image/*" multiple hidden>
-            <button class="button button-small button-outline" id="mergeButton" disabled>合并所选</button>
-            <button class="button button-small button-quiet" id="visualAnalysisButton">视觉建议</button>
-            <button class="button button-small button-primary" id="correctButton">校正主体 <span>→</span></button>
+            <button class="button button-small button-outline" id="mergeButton" disabled data-copy="合并所选">合并所选</button>
+            <button class="button button-small button-quiet" id="visualAnalysisButton" data-copy="视觉建议">视觉建议</button>
+            <button class="button button-small button-primary" id="correctButton"><span data-copy="校正主体">校正主体</span> <span>→</span></button>
           </div>
         </div>
 
-        <section class="visual-panel" id="visualPanel" aria-label="本地视觉建议" hidden>
-          <header class="visual-heading"><div><span class="live-dot"></span><strong>本地视觉建议</strong><small id="visualEngine">相似度与画面线索 · 不上传照片</small></div><button class="text-button" id="applyVisualRoles">采用全部角色建议</button></header>
+        <section class="visual-panel" id="visualPanel" aria-label="本地视觉建议" data-copy-aria-label="本地视觉建议" hidden>
+          <header class="visual-heading"><div><span class="live-dot"></span><strong data-copy="本地视觉建议">本地视觉建议</strong><small id="visualEngine" data-copy="相似度与画面线索 · 不上传照片">相似度与画面线索 · 不上传照片</small></div><button class="text-button" id="applyVisualRoles" data-copy="采用全部角色建议">采用全部角色建议</button></header>
           <div class="visual-merge-list" id="visualMergeList"></div>
-          <footer class="visual-stats" id="visualStats">正在等待分析结果</footer>
+          <footer class="visual-stats" id="visualStats" data-copy="正在等待分析结果">正在等待分析结果</footer>
         </section>
 
         <div class="photo-selection-bar" id="photoSelectionBar" hidden>
-          <span id="photoSelectionSummary">已选择 0 张照片</span>
-          <div><button class="text-button" id="clearPhotoSelection">取消选择</button><button class="button button-small button-primary" id="splitSelectedPhotos">将所选照片拆为新作品 <span>→</span></button></div>
+          <span id="photoSelectionSummary" data-copy="已选择 0 张照片">已选择 0 张照片</span>
+          <div><button class="text-button" id="clearPhotoSelection" data-copy="取消选择">取消选择</button><button class="button button-small button-primary" id="splitSelectedPhotos"><span data-copy="将所选照片拆为新作品">将所选照片拆为新作品</span> <span>→</span></button></div>
         </div>
 
         <div class="organizer-layout">
           <div class="groups-panel">
-            <div class="panel-caption"><span>作品分组</span><span>Shift 连选照片 · 勾选作品可合并</span></div>
+            <div class="panel-caption"><span data-copy="作品分组">作品分组</span><span data-copy="Shift 连选照片 · 勾选作品可合并">Shift 连选照片 · 勾选作品可合并</span></div>
             <div id="groupsList" class="groups-list"></div>
           </div>
-          <aside class="inspector" id="inspector" aria-label="照片检查器"></aside>
+          <aside class="inspector" id="inspector" aria-label="照片检查器" data-copy-aria-label="照片检查器"></aside>
         </div>
         <div class="organizer-bottom-bar">
-          <p><span class="privacy-icon">⌁</span> <span id="saveSummary">原片与现场证据都会保留</span></p>
-          <button class="button button-primary" id="saveWorksButton">检查并完成入库 <span>→</span></button>
+          <p><span class="privacy-icon">⌁</span> <span id="saveSummary" data-copy="原片与现场证据都会保留">原片与现场证据都会保留</span></p>
+          <button class="button button-primary" id="saveWorksButton"><span data-copy="检查并完成入库">检查并完成入库</span> <span>→</span></button>
           <div class="save-review" id="saveReview" hidden>
             <p id="saveReviewText"></p>
-            <div><button class="button button-small button-quiet" id="cancelSaveWorks">继续整理</button><button class="button button-small button-primary" id="confirmSaveWorksButton">确认入库 <span>→</span></button></div>
+            <div><button class="button button-small button-quiet" id="cancelSaveWorks" data-copy="继续整理">继续整理</button><button class="button button-small button-primary" id="confirmSaveWorksButton"><span data-copy="确认入库">确认入库</span> <span>→</span></button></div>
           </div>
         </div>
       </section>
     </main>
+    <footer class="app-footer"><a href="https://www.machiwhale.com/" lang="en" target="_blank" rel="noopener noreferrer">© 2026 machiwhale studio</a></footer>
   </div>
 
-  <dialog id="detailDialog" class="detail-dialog">
+  <dialog id="detailDialog" class="detail-dialog" aria-labelledby="detailWorkTitle">
     <div id="detailContent"></div>
   </dialog>
 
-  <dialog id="evidenceDialog" class="evidence-dialog">
+  <dialog id="evidenceDialog" class="evidence-dialog" aria-labelledby="evidenceViewerTitle">
     <div class="evidence-viewer-shell">
-      <header class="evidence-viewer-header"><div><p class="eyebrow">SOURCE PHOTOGRAPH</p><strong id="evidenceViewerTitle">现场原片</strong></div><button class="icon-button light" data-evidence-close aria-label="关闭原图">×</button></header>
-      <div class="evidence-viewer-stage" id="evidenceViewerStage"><img id="evidenceViewerImage" alt="现场原始照片"></div>
-      <footer class="evidence-viewer-footer"><p id="evidenceSourceNote">这是未经处理的真实输入照片</p><div><button class="button button-quiet" id="evidenceZoomButton">查看原始尺寸</button><button class="button button-accent" id="reeditEvidenceButton">重新校正这张照片 <span>→</span></button></div></footer>
+      <header class="evidence-viewer-header"><div><p class="eyebrow">SOURCE PHOTOGRAPH</p><strong id="evidenceViewerTitle" data-copy="现场原片">现场原片</strong></div><div class="dialog-tools"><span data-language-switch></span><button class="icon-button light" data-evidence-close aria-label="关闭原图" data-copy-aria-label="关闭原图">×</button></div></header>
+      <div class="evidence-viewer-stage" id="evidenceViewerStage"><img id="evidenceViewerImage" alt="现场原始照片" data-copy-alt="现场原始照片"></div>
+      <footer class="evidence-viewer-footer"><p id="evidenceSourceNote" data-copy="这是未经处理的真实输入照片">这是未经处理的真实输入照片</p><div><button class="button button-quiet" id="evidenceZoomButton" data-copy="查看原始尺寸">查看原始尺寸</button><button class="button button-accent" id="reeditEvidenceButton"><span data-copy="重新校正这张照片">重新校正这张照片</span> <span>→</span></button></div></footer>
     </div>
   </dialog>
 
-  <dialog id="shareLabelDialog" class="share-label-dialog">
+  <dialog id="shareLabelDialog" class="share-label-dialog" aria-labelledby="shareLabelTitle">
     <div class="share-label-shell">
-      <header class="share-label-header"><div><p class="eyebrow">SHARED LABEL</p><h2>让同一张展签跟随多件作品。</h2></div><button class="icon-button" id="cancelShareLabel" aria-label="关闭共享展签">×</button></header>
-      <p class="share-label-intro">各作品引用同一张原始展签，不重复保存图片。已有展签不会被替换。</p>
+      <header class="share-label-header"><div><p class="eyebrow">SHARED LABEL</p><h2 id="shareLabelTitle" data-copy="让同一张展签跟随多件作品。">让同一张展签跟随多件作品。</h2></div><div class="dialog-tools"><span data-language-switch></span><button class="icon-button" id="cancelShareLabel" aria-label="关闭共享展签" data-copy-aria-label="关闭共享展签">×</button></div></header>
+      <p class="share-label-intro" data-copy="各作品引用同一张原始展签，不重复保存图片。已有展签不会被替换。">各作品引用同一张原始展签，不重复保存图片。已有展签不会被替换。</p>
       <div class="share-label-targets" id="shareLabelTargetList"></div>
-      <label class="share-metadata-option"><input type="checkbox" id="shareLabelMetadata" checked><span><strong>同步当前作者、年代与材料</strong><small>作品名与各作品的其他字段保持独立</small></span></label>
-      <footer class="share-label-footer"><span id="shareLabelCount">尚未选择作品</span><button class="button button-primary" id="confirmShareLabel" disabled>确认共享 <span>→</span></button></footer>
+      <label class="share-metadata-option"><input type="checkbox" id="shareLabelMetadata" checked><span><strong data-copy="同步当前作者、年代与材料">同步当前作者、年代与材料</strong><small data-copy="作品名与各作品的其他字段保持独立">作品名与各作品的其他字段保持独立</small></span></label>
+      <footer class="share-label-footer"><span id="shareLabelCount" data-copy="尚未选择作品">尚未选择作品</span><button class="button button-primary" id="confirmShareLabel" disabled><span data-copy="确认共享">确认共享</span> <span>→</span></button></footer>
     </div>
   </dialog>
 
-  <dialog id="correctionDialog" class="correction-dialog">
+  <dialog id="correctionDialog" class="correction-dialog" aria-labelledby="correctionTitle">
     <div class="correction-shell">
-      <header class="correction-header"><div><p class="eyebrow"><span id="correctionKicker">MANUAL RECTIFICATION</span><span class="museum-copy"> · LOCAL CANVAS</span></p><h2><span class="museum-copy artwork-correction-heading">暗房校正<span class="title-phrase">，</span></span><span id="correctionTitle" class="title-phrase">把现场照片，还原成作品。</span></h2></div><button class="icon-button light" id="closeCorrection" aria-label="关闭校正"><span class="retro-copy">×</span><span class="museum-copy">← 返回整理工作台</span></button></header>
+      <header class="correction-header"><div><p class="eyebrow"><span id="correctionKicker">MANUAL RECTIFICATION</span><span class="museum-copy"> · LOCAL CANVAS</span></p><h2><span class="museum-copy artwork-correction-heading"><span data-copy="暗房校正">暗房校正</span><span class="title-phrase" data-copy="，">，</span></span><span id="correctionTitle" class="title-phrase" data-copy="把现场照片，还原成作品。">把现场照片，还原成作品。</span></h2></div><button class="icon-button light" id="closeCorrection" aria-label="关闭校正" data-copy-aria-label="关闭校正"><span class="retro-copy">×</span><span class="museum-copy" data-copy="← 返回整理工作台">← 返回整理工作台</span></button></header>
       <div class="correction-body">
         <div class="correction-canvas-area">
           <div class="correction-stage" id="correctionStage">
-            <img id="correctionImage" alt="待校正的作品主体照片">
+            <img id="correctionImage" alt="待校正的作品主体照片" data-copy-alt="待校正的作品主体照片">
             <svg id="correctionLines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon id="correctionPolygon" points=""></polygon></svg>
-            <button class="corner-handle" type="button" data-corner="0" aria-label="01 左上角">01</button>
-            <button class="corner-handle" type="button" data-corner="1" aria-label="02 右上角">02</button>
-            <button class="corner-handle" type="button" data-corner="2" aria-label="03 右下角">03</button>
-            <button class="corner-handle" type="button" data-corner="3" aria-label="04 左下角">04</button>
+            <button class="corner-handle" type="button" data-corner="0" aria-label="01 左上角" data-copy-aria-label="01 左上角">01</button>
+            <button class="corner-handle" type="button" data-corner="1" aria-label="02 右上角" data-copy-aria-label="02 右上角">02</button>
+            <button class="corner-handle" type="button" data-corner="2" aria-label="03 右下角" data-copy-aria-label="03 右下角">03</button>
+            <button class="corner-handle" type="button" data-corner="3" aria-label="04 左下角" data-copy-aria-label="04 左下角">04</button>
           </div>
-          <p class="canvas-hint" id="correctionHint" role="status">按 01 左上、02 右上、03 右下、04 左下对齐边缘</p>
-          <div class="correction-loupe" id="correctionLoupe" role="img" aria-label="角点局部放大预览" hidden><canvas id="loupeCanvas" width="180" height="180"></canvas><span id="correctionLoupeCaption">3×</span></div>
+          <p class="canvas-hint" id="correctionHint" role="status" data-copy="按 01 左上、02 右上、03 右下、04 左下对齐边缘">按 01 左上、02 右上、03 右下、04 左下对齐边缘</p>
+          <div class="correction-loupe" id="correctionLoupe" role="img" aria-label="角点局部放大预览" data-copy-aria-label="角点局部放大预览" hidden><canvas id="loupeCanvas" width="180" height="180"></canvas><span id="correctionLoupeCaption">3×</span></div>
         </div>
         <aside class="correction-panel">
           <p class="panel-kicker" id="correctionWorkId">WORK A–01</p>
-          <h3 id="correctionPanelTitle">四点透视校正</h3>
-          <p id="correctionDescription">保留作品，去掉墙面与拍摄角度。原片不会被修改。</p>
-          <div class="correction-order"><span>01</span>左上 <i>→</i> <span>02</span>右上 <i>→</i><span>03</span>右下 <i>→</i><span>04</span>左下</div>
-          <label class="frame-option" id="frameOption"><input type="checkbox" id="includeFrame"><span><strong>保留原画框</strong><small>使用含框角点；也可以分别微调两种模式</small></span></label>
-          <div class="output-spec"><span>输出</span><strong id="outputSize">—</strong><small>JPEG · 原片另行保留</small></div>
-          <p class="detection-status" id="detectionStatus">打开时自动定位作品边界</p>
-          <button class="text-button reset-points" id="resetPoints">重置为自动角点 ↺</button>
-          <button class="button button-accent" id="applyCorrection">应用校正 <span>→</span></button>
-          <p class="processing-note" id="processingNote">计算在当前浏览器内完成</p>
+          <h3 id="correctionPanelTitle" data-copy="四点透视校正">四点透视校正</h3>
+          <p id="correctionDescription" data-copy="保留作品，去掉墙面与拍摄角度。原片不会被修改。">保留作品，去掉墙面与拍摄角度。原片不会被修改。</p>
+          <div class="correction-order">
+            <span class="corner-order-item"><span class="corner-order-number">01</span> <span data-copy="左上">左上</span> <i aria-hidden="true">→</i></span>
+            <span class="corner-order-item"><span class="corner-order-number">02</span> <span data-copy="右上">右上</span> <i aria-hidden="true">→</i></span>
+            <span class="corner-order-item"><span class="corner-order-number">03</span> <span data-copy="右下">右下</span> <i aria-hidden="true">→</i></span>
+            <span class="corner-order-item"><span class="corner-order-number">04</span> <span data-copy="左下">左下</span></span>
+          </div>
+          <label class="frame-option" id="frameOption"><input type="checkbox" id="includeFrame"><span><strong data-copy="保留原画框">保留原画框</strong><small data-copy="使用含框角点；也可以分别微调两种模式">使用含框角点；也可以分别微调两种模式</small></span></label>
+          <div class="output-spec"><span data-copy="输出">输出</span><strong id="outputSize">—</strong><small data-copy="JPEG · 原片另行保留">JPEG · 原片另行保留</small></div>
+          <p class="detection-status" id="detectionStatus" data-copy="打开时自动定位作品边界">打开时自动定位作品边界</p>
+          <button class="text-button reset-points" id="resetPoints" data-copy="重置为自动角点 ↺">重置为自动角点 ↺</button>
+          <button class="button button-accent" id="applyCorrection"><span data-copy="应用校正">应用校正</span> <span>→</span></button>
+          <p class="processing-note" id="processingNote" data-copy="计算在当前浏览器内完成">计算在当前浏览器内完成</p>
         </aside>
       </div>
+      <footer class="app-footer"><a href="https://www.machiwhale.com/" lang="en" target="_blank" rel="noopener noreferrer">© 2026 machiwhale studio</a></footer>
     </div>
   </dialog>
 
-  <dialog id="backupDialog" class="backup-dialog">
+  <dialog id="backupDialog" class="backup-dialog" aria-labelledby="backupTitle">
     <div class="backup-shell">
-      <header class="backup-header"><div><p class="eyebrow">PORTABLE COLLECTION</p><h2 id="backupTitle">完整备份与恢复</h2></div><button class="icon-button" id="closeBackup" aria-label="关闭备份窗口">×</button></header>
-      <p class="backup-description" id="backupDescription">作品、照片、处理图和整理状态都在本地打包，不会上传。</p>
+      <header class="backup-header"><div><p class="eyebrow">PORTABLE COLLECTION</p><h2 id="backupTitle" data-copy="完整备份与恢复">完整备份与恢复</h2></div><div class="dialog-tools"><span data-language-switch></span><button class="icon-button" id="closeBackup" aria-label="关闭备份窗口" data-copy-aria-label="关闭备份窗口">×</button></div></header>
+      <p class="backup-description" id="backupDescription" data-copy="作品、照片、处理图和整理状态都在本地打包，不会上传。">作品、照片、处理图和整理状态都在本地打包，不会上传。</p>
       <dl class="backup-stats" id="backupStats" hidden>
-        <div><dt>备份作品</dt><dd id="backupWorkCount">—</dd></div>
-        <div><dt>整理分组</dt><dd id="backupGroupCount">—</dd></div>
-        <div><dt>图片资产</dt><dd id="backupAssetCount">—</dd></div>
-        <div><dt>文件大小</dt><dd id="backupByteSize">—</dd></div>
+        <div><dt data-copy="备份作品">备份作品</dt><dd id="backupWorkCount">—</dd></div>
+        <div><dt data-copy="整理分组">整理分组</dt><dd id="backupGroupCount">—</dd></div>
+        <div><dt data-copy="图片资产">图片资产</dt><dd id="backupAssetCount">—</dd></div>
+        <div><dt data-copy="文件大小">文件大小</dt><dd id="backupByteSize">—</dd></div>
       </dl>
-      <div class="backup-progress" id="backupProgress" hidden><progress id="backupProgressBar" max="1" value="0"></progress><span id="backupProgressText">正在准备…</span></div>
+      <div class="backup-progress" id="backupProgress" hidden><progress id="backupProgressBar" max="1" value="0"></progress><span id="backupProgressText" data-copy="正在准备…">正在准备…</span></div>
       <p class="backup-error" id="backupError" role="alert" hidden></p>
-      <footer class="backup-footer"><span>ZIP · 格式版本 1 · 本地处理</span><div><button class="button button-small button-quiet" id="cancelBackup">取消</button><button class="button button-small button-primary" id="confirmBackup" hidden>清空并恢复 <span>→</span></button></div></footer>
+      <footer class="backup-footer"><span data-copy="ZIP · 格式版本 1 · 本地处理">ZIP · 格式版本 1 · 本地处理</span><div><button class="button button-small button-quiet" id="cancelBackup" data-copy="取消">取消</button><button class="button button-small button-primary" id="confirmBackup" hidden><span data-copy="清空并恢复">清空并恢复</span> <span>→</span></button></div></footer>
     </div>
   </dialog>
 
   <dialog id="storageDialog" class="backup-dialog" aria-labelledby="storageTitle">
-    <header class="backup-header"><h2 id="storageTitle">本地存储</h2><button class="icon-button" id="closeStorage" aria-label="关闭本地存储">×</button></header>
+    <header class="backup-header"><h2 id="storageTitle" data-copy="本地存储">本地存储</h2><div class="dialog-tools"><span data-language-switch></span><button class="icon-button" id="closeStorage" aria-label="关闭本地存储" data-copy-aria-label="关闭本地存储">×</button></div></header>
     <dl class="backup-stats storage-stats">
-      <div><dt>已用</dt><dd id="storageUsed">—</dd></div>
-      <div><dt>配额</dt><dd id="storageQuota">—</dd></div>
-      <div><dt>剩余</dt><dd id="storageAvailable">—</dd></div>
+      <div><dt data-copy="已用">已用</dt><dd id="storageUsed">—</dd></div>
+      <div><dt data-copy="配额">配额</dt><dd id="storageQuota">—</dd></div>
+      <div><dt data-copy="剩余">剩余</dt><dd id="storageAvailable">—</dd></div>
     </dl>
     <p class="storage-quota-note" id="storageQuotaNote" role="status"></p>
     <p class="backup-description" id="storageResult" role="status"></p>
-    <footer class="backup-footer storage-footer"><div><button class="button button-small button-quiet" id="scanStorage">检查可回收图片</button><button class="button button-small button-primary" id="reclaimStorage" hidden>回收图片</button></div></footer>
+    <footer class="backup-footer storage-footer"><div><button class="button button-small button-quiet" id="scanStorage" data-copy="检查可回收图片">检查可回收图片</button><button class="button button-small button-primary" id="reclaimStorage" hidden data-copy="回收图片">回收图片</button></div></footer>
   </dialog>
 
-  <div class="photo-context-menu" id="photoContextMenu" role="menu" aria-label="照片快捷操作" hidden>
-    <p id="contextPhotoLabel">照片操作</p>
-    <button role="menuitem" data-photo-action="correct">校正照片 <span>⌁</span></button>
-    <button role="menuitem" data-photo-action="share">共享展签 <span>↗</span></button>
-    <button role="menuitem" data-photo-action="linked">一图多作 <span>＋</span></button>
-    <button role="menuitem" data-photo-action="split">拆为独立作品 <span>⇥</span></button>
+  <div class="photo-context-menu" id="photoContextMenu" role="menu" aria-label="照片快捷操作" data-copy-aria-label="照片快捷操作" hidden>
+    <p id="contextPhotoLabel" data-copy="照片操作">照片操作</p>
+    <button role="menuitem" data-photo-action="correct"><span data-copy="校正照片">校正照片</span> <span>⌁</span></button>
+    <button role="menuitem" data-photo-action="share"><span data-copy="共享展签">共享展签</span> <span>↗</span></button>
+    <button role="menuitem" data-photo-action="linked"><span data-copy="一图多作">一图多作</span> <span>＋</span></button>
+    <button role="menuitem" data-photo-action="split"><span data-copy="拆为独立作品">拆为独立作品</span> <span>⇥</span></button>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="./gallery-memo.js"></script>
