@@ -7,6 +7,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { makeImportFixtures } from './fixtures.mjs';
 import { probePersistenceRecovery } from './persistence-recovery.mjs';
 import { probeStorageMaintenance } from './storage-maintenance.mjs';
+import { probeThemes } from './themes.mjs';
 
 const SHOTS = fileURLToPath(new URL('../shots/', import.meta.url));
 const BASE = process.argv[2] || 'http://127.0.0.1:4174';
@@ -737,10 +738,20 @@ assert.match(await mobile.locator('#evidenceSourceNote').textContent(), /演示�
 await mobile.screenshot({ path: join(SHOTS, 'mobile-07-evidence.png') });
 await mobile.locator('[data-evidence-close]').click();
 await mobile.locator('#detailDialog').waitFor({ state: 'visible' });
+await mobile.locator('[data-detail-tab="work"]').click();
+await mobile.locator('.detail-primary-action').click();
+await mobile.waitForFunction(() => {
+  const image = document.querySelector('.is-zen .detail-artboard img');
+  const stage = document.querySelector('.is-zen .detail-main');
+  return image?.naturalWidth > 0 && image.getBoundingClientRect().height > innerHeight / 2
+    && stage.clientHeight === document.querySelector('#detailDialog').clientHeight;
+});
+await mobile.screenshot({ path: join(SHOTS, 'mobile-09-viewing.png') });
+await mobile.locator('.zen-exit').click();
 await mobile.locator('[data-detail-close]').first().click();
 await mobile.waitForFunction(() => !document.documentElement.classList.contains('modal-open'));
 assert.equal(await mobile.locator('html.modal-open').count(), 0);
-pass('手机详情在前景滚动且背景保持锁定');
+pass('手机详情在前景滚动且背景保持锁定，复古全屏欣赏显示作品');
 await mobile.locator('.library-header [data-action="organizer"]').click();
 await mobile.locator('.work-group').first().waitFor({ state: 'visible', timeout: 30000 });
 assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
@@ -1003,6 +1014,7 @@ await closePage(visualPage);
 
 await probePersistenceRecovery({ browser, base: BASE, watch, pass });
 await probeStorageMaintenance({ browser, base: BASE, watch, pass });
+await probeThemes({ browser, base: BASE, watch, pass });
 
 assert.deepEqual(errors, []);
 pass('全流程无浏览器脚本错误');

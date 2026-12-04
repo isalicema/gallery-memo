@@ -18,6 +18,7 @@ const contentTypes = {
   '.webp': 'image/webp',
   '.heic': 'image/heic',
   '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
 };
 
 const server = createServer(async (request, response) => {

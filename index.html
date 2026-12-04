@@ -4,53 +4,59 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#1e2b26">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231e2b26'/%3E%3Crect x='7' y='6' width='14' height='18' fill='none' stroke='%23ece9df'/%3E%3Crect x='11' y='9' width='14' height='18' fill='none' stroke='%23c95537'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="./assets/favicon-museum.svg?v=2">
   <title>看展备忘录 · 作品级收藏实验</title>
+  <script src="./src/theme.js"></script>
   <link rel="stylesheet" href="./gallery-memo.css">
+  <link rel="stylesheet" href="./museum-theme.css">
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar">
       <button class="brand" data-action="library" aria-label="返回作品库">
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span><strong>看展备忘录</strong><small>AFTER THE GALLERY</small></span>
+        <span><strong>看展备忘录</strong><small class="retro-copy">AFTER THE GALLERY</small><small class="museum-copy">GALLERY MEMO</small></span>
       </button>
       <nav class="main-nav" aria-label="主导航">
         <button class="nav-item is-active" data-action="library"><span class="nav-index">01</span><span>作品库</span><span class="nav-count" id="workCount">6</span></button>
         <button class="nav-item" data-action="organizer"><span class="nav-index">02</span><span>整理照片</span><span class="nav-dot"></span></button>
+        <button class="nav-item museum-copy" data-action="darkroom">暗房校正</button>
       </nav>
+      <div class="sidebar-tools">
       <div class="sidebar-note">
         <span class="local-indicator"></span>
         <p id="saveStatus">正在恢复本地作品库…</p>
         <small>作品与图片保存在此浏览器<br>演示 OCR 不会上传图片</small>
       </div>
-      <p class="version-label">V0 · INTERACTION STUDY</p>
+      <button id="themeToggle" class="theme-switch" type="button" role="switch" aria-label="美术馆主题" aria-checked="false">
+        <span aria-hidden="true">复古</span><span aria-hidden="true">美术馆</span>
+      </button>
+      </div>
+      <p class="version-label retro-copy">V0 · INTERACTION STUDY</p>
     </aside>
 
     <main class="main-content" id="mainContent">
       <section id="libraryView" class="view library-view" aria-labelledby="libraryTitle">
         <header class="library-header reveal">
           <div>
-            <p class="eyebrow">PRIVATE COLLECTION · 001</p>
-            <h1 id="libraryTitle">作品库<span class="title-period">。</span></h1>
-            <p class="header-description">不再是照片与展签的队列。<br>每一件，都是作品本身。</p>
+            <p class="eyebrow"><span class="retro-copy">PRIVATE COLLECTION · 001</span><span class="museum-copy">PERSONAL ARCHIVE · AFTER THE GALLERY</span></p>
+            <h1 id="libraryTitle">作品库<span class="title-period retro-copy">。</span><span class="museum-copy">，<span class="title-phrase">每一件都是作品本身。</span></span></h1>
+            <p class="header-description"><span class="retro-copy">不再是照片与展签的队列。<br>每一件，都是作品本身。</span><span class="museum-copy">把看展拍下的画作、展签和现场照片，整理进自己的私人图录。</span></p>
           </div>
           <button class="button button-primary" data-action="organizer"><span class="button-plus">＋</span> 整理新照片</button>
         </header>
 
         <div class="collection-strip reveal delay-1">
-          <div class="collection-identity"><span class="collection-number">01</span><div><strong>欧洲绘画 · 演示收藏</strong><small>2026.11.18 — 2026.11.21</small></div></div>
+          <div class="collection-identity"><span class="collection-number retro-copy">01</span><div class="retro-copy"><strong>欧洲绘画 · 演示收藏</strong><small>2026.11.18 — 2026.11.21</small></div><div class="museum-copy"><strong id="museumCollectionTitle">欧洲绘画 · 演示收藏</strong><small id="museumCollectionDate"></small></div></div>
           <div class="collection-stat"><strong id="collectionWorks">6</strong><span>件作品</span></div>
-          <div class="collection-stat"><strong>14</strong><span>张现场照片</span></div>
+          <div class="collection-stat"><strong class="retro-copy">14</strong><strong class="museum-copy" id="museumPhotoCount">0</strong><span>张现场原片</span></div>
           <div class="collection-actions"><button class="text-button" id="storageButton">本地存储</button><button class="text-button" id="importBackupButton">恢复备份</button><button class="text-button" id="exportButton">完整备份 <span>↗</span></button><input id="backupInput" type="file" accept=".zip,application/zip" hidden></div>
         </div>
 
         <div class="library-toolbar reveal delay-2">
           <label class="search-field"><span aria-hidden="true">⌕</span><input id="searchInput" type="search" placeholder="搜索作品或艺术家" aria-label="搜索作品或艺术家"></label>
-          <div class="filter-tabs" role="group" aria-label="作品筛选">
-            <button class="is-active" data-filter="all">全部</button>
-            <button data-filter="monet">莫奈</button>
-            <button data-filter="gogh">梵高</button>
+          <div class="filter-tabs" id="authorFilters" role="group" aria-label="按作者筛选">
+            <button type="button" class="is-active" data-filter="all" aria-pressed="true">全部</button>
           </div>
           <div class="density-control" role="group" aria-label="网格密度">
             <button class="is-active" data-density="3" aria-label="三列网格"><span class="grid-icon grid-three"></span></button>
@@ -76,9 +82,9 @@
       <section id="organizerView" class="view organizer-view" aria-labelledby="organizerTitle" hidden>
         <header class="organizer-header">
           <div>
-            <p class="eyebrow">NEW VISIT · BATCH 014</p>
-            <h1 id="organizerTitle">把照片，<br class="mobile-only-break">整理成作品。</h1>
-            <p class="header-description">先确认关系，再处理图像。你只需修正系统提出的建议。</p>
+            <p class="eyebrow"><span class="retro-copy">NEW VISIT · BATCH 014</span><span class="museum-copy">CURATORIAL WORKBENCH</span></p>
+            <h1 id="organizerTitle">把照片，<br class="mobile-only-break retro-copy"><span class="title-phrase">整理成作品。</span></h1>
+            <p class="header-description">先确认拍摄对象，再校正透视。你只需修正系统提出的建议，检查照片。</p>
           </div>
           <button class="button button-quiet" data-action="library">返回作品库</button>
         </header>
@@ -156,7 +162,7 @@
 
   <dialog id="correctionDialog" class="correction-dialog">
     <div class="correction-shell">
-      <header class="correction-header"><div><p class="eyebrow">MANUAL RECTIFICATION</p><h2 id="correctionTitle">把现场照片，还原成作品。</h2></div><button class="icon-button light" id="closeCorrection" aria-label="关闭校正">×</button></header>
+      <header class="correction-header"><div><p class="eyebrow">MANUAL RECTIFICATION<span class="museum-copy"> · LOCAL CANVAS</span></p><h2><span class="museum-copy">暗房校正<span class="title-phrase">，</span></span><span id="correctionTitle" class="title-phrase">把现场照片，还原成作品。</span></h2></div><button class="icon-button light" id="closeCorrection" aria-label="关闭校正"><span class="retro-copy">×</span><span class="museum-copy">← 返回整理工作台</span></button></header>
       <div class="correction-body">
         <div class="correction-canvas-area">
           <div class="correction-stage" id="correctionStage">

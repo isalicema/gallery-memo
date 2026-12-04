@@ -1,4 +1,5 @@
 import { loadAppState, saveAppState } from './src/persistence.js';
+import { knownAuthor, rankAuthors } from './src/author-filters.js';
 import { clonePoints, detectArtworkFrames } from './src/boundary-detection.js';
 import { isImageCandidate, preparePhoto } from './src/photo-import.js';
 import { generateThumbnail } from './src/image-pipeline.js';
@@ -21,12 +22,12 @@ const DEMO_METADATA = {
 };
 
 const seedWorks = [
-  { id: 'W-001', ...DEMO_METADATA.bedroom, image: `${ASSETS}the-bedroom.jpg`, sourceCount: 3, filter: 'gogh', status: '展签确认' },
-  { id: 'W-002', ...DEMO_METADATA.water, image: `${ASSETS}water-lilies.jpg`, sourceCount: 3, filter: 'monet', status: '展签确认' },
-  { id: 'W-003', title: '自画像', originalTitle: 'Self-Portrait', artist: '文森特·梵高', artistEn: 'Vincent van Gogh', year: '1887', medium: '纸板油画', image: `${ASSETS}self-portrait.jpg`, sourceCount: 2, filter: 'gogh', status: '展签确认' },
-  { id: 'W-004', ...DEMO_METADATA.cliff, image: `${ASSETS}cliff-walk.jpg`, sourceCount: 1, filter: 'monet', status: '用户填写' },
-  { id: 'W-005', title: '睡莲与日本桥', originalTitle: 'Water Lilies and Japanese Bridge', artist: '克劳德·莫奈', artistEn: 'Claude Monet', year: '1897–99', medium: '布面油画', image: `${ASSETS}japanese-bridge.jpg`, sourceCount: 3, filter: 'monet', status: '展签确认' },
-  { id: 'W-006', ...DEMO_METADATA.wheat, image: `${ASSETS}stacks-of-wheat.jpg`, sourceCount: 2, filter: 'monet', status: '展签确认' },
+  { id: 'W-001', ...DEMO_METADATA.bedroom, image: `${ASSETS}the-bedroom.jpg`, sourceCount: 3, status: '展签确认' },
+  { id: 'W-002', ...DEMO_METADATA.water, image: `${ASSETS}water-lilies.jpg`, sourceCount: 3, status: '展签确认' },
+  { id: 'W-003', title: '自画像', originalTitle: 'Self-Portrait', artist: '文森特·梵高', artistEn: 'Vincent van Gogh', year: '1887', medium: '纸板油画', image: `${ASSETS}self-portrait.jpg`, sourceCount: 2, status: '展签确认' },
+  { id: 'W-004', ...DEMO_METADATA.cliff, image: `${ASSETS}cliff-walk.jpg`, sourceCount: 1, status: '用户填写' },
+  { id: 'W-005', title: '睡莲与日本桥', originalTitle: 'Water Lilies and Japanese Bridge', artist: '克劳德·莫奈', artistEn: 'Claude Monet', year: '1897–99', medium: '布面油画', image: `${ASSETS}japanese-bridge.jpg`, sourceCount: 3, status: '展签确认' },
+  { id: 'W-006', ...DEMO_METADATA.wheat, image: `${ASSETS}stacks-of-wheat.jpg`, sourceCount: 2, status: '展签确认' },
 ];
 
 const state = {
@@ -63,6 +64,7 @@ const state = {
 };
 
 const $ = (selector) => document.querySelector(selector);
+const mainContent = $('#mainContent');
 const libraryView = $('#libraryView');
 const organizerView = $('#organizerView');
 const artworkGrid = $('#artworkGrid');
@@ -99,10 +101,6 @@ let visualBusy = false;
 
 function escapeHTML(value = '') {
   return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[char]);
-}
-
-function knownAuthor(value) {
-  return typeof value === 'string' && value.trim() && !['Unknown artist', '作者待确认'].includes(value.trim());
 }
 
 function displayArtist(work) {
@@ -172,7 +170,6 @@ function applyPersistedState(persisted) {
   state.visualMerges = persisted.meta?.visualMerges || [];
   state.visualStats = { ...createVisualStats(), ...persisted.meta?.visualStats };
   state.visualAnalyzedAt = persisted.meta?.visualAnalyzedAt || null;
-  document.querySelectorAll('[data-filter]').forEach((button) => button.classList.toggle('is-active', button.dataset.filter === state.filter));
   document.querySelectorAll('[data-density]').forEach((button) => button.classList.toggle('is-active', Number(button.dataset.density) === state.density));
   renderLibrary();
   if (state.view === 'organizer') renderOrganizer();
@@ -417,22 +414,75 @@ async function ensureDemoGroups() {
   }
 }
 
-function getFilteredWorks() {
+function renderAuthorFilters(topAuthors) {
+  const filters = [{ id: 'all', label: '全部' }, ...topAuthors];
+  if (!filters.some(({ id }) => id === state.filter)) {
+    state.filter = 'all';
+    state.page = 0;
+    state.visibleCount = 30;
+  }
+  const bar = $('#authorFilters');
+  const current = [...bar.children];
+  if (current.length !== filters.length || filters.some(({ id, label }, index) => current[index].dataset.filter !== id || current[index].textContent !== label)) {
+    bar.innerHTML = filters.map(({ id, label }) => `<button type="button" data-filter="${escapeHTML(id)}" title="${escapeHTML(label)}">${escapeHTML(label)}</button>`).join('');
+  }
+  for (const button of bar.children) {
+    const active = button.dataset.filter === state.filter;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+}
+
+function getFilteredWorks(byWork) {
   const query = $('#searchInput').value.trim().toLowerCase();
+  const authors = state.filter === 'all' ? null : byWork || rankAuthors(state.works).byWork;
   return state.works.filter((work) => {
-    const filterMatch = state.filter === 'all' || work.filter === state.filter;
+    const filterMatch = !authors || authors.get(work) === state.filter;
     const queryMatch = !query || `${work.title} ${work.originalTitle} ${work.artist} ${work.artistEn}`.toLowerCase().includes(query);
     return filterMatch && queryMatch;
   });
 }
 
+function originalPhotoKey(photo) {
+  return photo.originalAssetId || photo.originalSrc;
+}
+
+function collectionOriginals(works) {
+  const originals = new Map();
+  for (const work of works) {
+    for (const photo of work.evidence || []) {
+      const source = originalPhotoKey(photo);
+      if (source) originals.set(source, photo);
+    }
+  }
+  return originals;
+}
+
+function captureDateRange(photos) {
+  const dates = [...photos]
+    .filter((photo) => photo.captureTimeSource === 'exif' && Number.isFinite(photo.capturedAt))
+    .map((photo) => new Date(photo.capturedAt).toLocaleDateString('sv-SE').replaceAll('-', '.'))
+    .sort();
+  return dates[0] === dates.at(-1) ? dates[0] || '' : `${dates[0]} — ${dates.at(-1)}`;
+}
+
+function renderMuseumCollection() {
+  const originals = collectionOriginals(state.works);
+  const hasOnlyDemoWorks = state.works.length > 0 && state.works.every((work) => seedWorks.some((seed) => seed.image === work.image && seed.id === work.id));
+  $('#museumCollectionTitle').textContent = hasOnlyDemoWorks ? '欧洲绘画 · 演示收藏' : '个人收藏';
+  $('#museumCollectionDate').textContent = captureDateRange(originals.values());
+  $('#museumPhotoCount').textContent = originals.size;
+}
+
 function artworkCard(work, index) {
+  const originals = collectionOriginals([work]).size;
   return `<article class="artwork-card" style="--i:${index % 12}">
     <button class="artwork-open" data-work-id="${work.id}" aria-label="查看${escapeHTML(work.title)}">
       <div class="artwork-image-wrap">
         <span class="artwork-index">${work.id}</span>
         <img src="${work.thumbnail || work.image}" alt="${escapeHTML(work.title)}" loading="lazy">
-        <span class="artwork-source-count">${work.sourceCount} 张现场证据</span>
+        <span class="artwork-source-count retro-copy">${work.sourceCount} 张现场证据</span>
+        ${originals ? `<span class="artwork-source-count museum-copy">${originals} 张现场原片</span>` : ''}
       </div>
       <div class="artwork-meta">
         <h2 class="artwork-title">${escapeHTML(work.title)}</h2>
@@ -459,13 +509,16 @@ function queueMasonryLayout() {
 }
 
 function renderLibrary({ append = false } = {}) {
-  const filtered = getFilteredWorks();
+  const { top, byWork } = rankAuthors(state.works);
+  renderAuthorFilters(top);
+  const filtered = getFilteredWorks(byWork);
   const pageStart = state.page * PAGE_SIZE;
   const pageWorks = filtered.slice(pageStart, pageStart + PAGE_SIZE);
   const visibleWorks = pageWorks.slice(0, state.visibleCount);
   const existingCount = artworkGrid.children.length;
   $('#workCount').textContent = state.works.length;
   $('#collectionWorks').textContent = state.works.length;
+  renderMuseumCollection();
   artworkGrid.classList.toggle('density-2', state.density === 2);
   if (append && existingCount <= visibleWorks.length) {
     artworkGrid.insertAdjacentHTML('beforeend', visibleWorks.slice(existingCount).map((work, index) => artworkCard(work, existingCount + index)).join(''));
@@ -510,6 +563,7 @@ function goToPage(page) {
 
 async function switchView(view) {
   await restoration;
+  if (correctionDialog.open) correctionDialog.close();
   closePhotoContextMenu();
   if (view === 'library' && state.editingWorkId) {
     state.editingWorkId = null;
@@ -1268,7 +1322,6 @@ async function saveWorks() {
       thumbnail: group.corrected ? null : subject.thumbnailSrc || existing?.thumbnail || null,
       sourceCount: group.photos.length,
       evidence: group.photos,
-      filter: group.metadata.artist?.includes('莫奈') ? 'monet' : group.metadata.artist?.includes('梵高') ? 'gogh' : existing?.filter || 'other',
       status: group.ocrDone ? '展签确认' : '用户填写',
       corrected: group.corrected,
       labelText: group.labelText || existing?.labelText || '',
@@ -1321,13 +1374,18 @@ function getWorkEvidence(work) {
 function renderDetail() {
   const work = state.works.find((item) => item.id === state.detailWorkId);
   if (!work) return;
-  const evidence = getWorkEvidence(work);
+  const museum = document.documentElement.dataset.theme === 'museum';
+  const evidence = museum ? (work.evidence || []).filter(originalPhotoKey) : getWorkEvidence(work);
+  const realOriginalCount = museum ? collectionOriginals([work]).size : evidence.length;
+  const visitDate = museum ? captureDateRange(evidence) : '';
   let tabContent;
   if (state.detailTab === 'evidence') {
-    tabContent = `<div class="evidence-grid">${evidence.map((photo) => `<button class="evidence-item" data-evidence-photo-id="${photo.id}" aria-label="放大查看${photoRoleText(photo)}"><img src="${photo.src}" alt="${photoRoleText(photo)}"><span class="evidence-caption"><span>${photoRoleText(photo)}</span><span>${photo.time}</span></span></button>`).join('')}</div>`;
+    tabContent = evidence.length
+      ? `<div class="evidence-grid">${evidence.map((photo) => `<button class="evidence-item" data-evidence-photo-id="${photo.id}" aria-label="放大查看${photoRoleText(photo)}"><img src="${photo.src}" alt="${photoRoleText(photo)}"><span class="evidence-caption"><span>${photoRoleText(photo)}</span><span>${photo.time}</span></span></button>`).join('')}</div>`
+      : '<p class="detail-evidence-empty">这件作品还没有现场原片。</p>';
   } else if (state.detailTab === 'record') {
     tabContent = `<div class="process-record">
-      <div class="process-step"><strong>现场原片已保留</strong><p>${evidence.length} 张照片作为这件作品的原始证据，不会被处理图替代。</p></div>
+      ${realOriginalCount ? `<div class="process-step"><strong>现场原片已保留</strong><p>${realOriginalCount} 张照片作为这件作品的原始证据，不会被处理图替代。</p></div>` : ''}
       <div class="process-step"><strong>${work.corrected ? '四点透视校正' : '主体图已确认'}</strong><p>${work.corrected ? '处理图由当前作品主体生成，可随时回到原片对照。' : '演示收藏使用馆藏公开图像作为干净主体。'}</p></div>
       <div class="process-step"><strong>身份来源 · ${work.status}</strong><p>作者、作品名与年代保留来源状态，后续修改不会覆盖展签原文。</p></div>
     </div>`;
@@ -1338,13 +1396,13 @@ function renderDetail() {
       <div><dt>创作年代</dt><dd>${escapeHTML(work.year)}</dd></div>
       <div><dt>媒介</dt><dd>${escapeHTML(work.medium || '待确认')}</dd></div>
       ${work.labelText ? `<div><dt>展签原文</dt><dd style="white-space:pre-wrap">${escapeHTML(work.labelText)}</dd></div>` : ''}
-      <div><dt>观看记录</dt><dd>欧洲绘画 · 演示收藏<br>2026.11.18</dd></div>
-      <div><dt>现场证据</dt><dd>${evidence.length} 张照片</dd></div>
+      ${museum ? (visitDate ? `<div><dt>拍摄日期</dt><dd>${visitDate}</dd></div>` : '') : '<div><dt>观看记录</dt><dd>欧洲绘画 · 演示收藏<br>2026.11.18</dd></div>'}
+      <div><dt>${museum ? '现场原片' : '现场证据'}</dt><dd>${realOriginalCount} 张照片</dd></div>
     </dl><span class="source-badge">✓ ${work.status}</span>`;
   }
   $('#detailContent').innerHTML = `
     <div class="detail-shell ${state.zen ? 'is-zen' : ''}">
-      <header class="detail-topbar"><span class="detail-breadcrumb">COLLECTION 01 / ${work.id}</span><button class="icon-button" data-detail-close aria-label="关闭作品详情">×</button></header>
+      <header class="detail-topbar"><span class="detail-breadcrumb"><span class="retro-copy">COLLECTION 01 / </span>${work.id}</span><button class="icon-button" data-detail-close aria-label="关闭作品详情">×</button></header>
       <div class="detail-main">
         <div class="detail-visual"><figure class="detail-artboard"><img src="${work.image}" alt="${escapeHTML(work.title)}"><span class="detail-visual-number">${work.id.slice(-2)}</span></figure><button class="icon-button zen-exit" data-zen aria-label="退出全屏欣赏">×</button></div>
         <aside class="detail-info">
@@ -1563,16 +1621,37 @@ function updateCorrectionLoupe(clientX, clientY) {
 }
 
 function fitCorrectionStage() {
-  if (!state.correction || !correctionImage.naturalWidth) return;
+  if (!correctionDialog.open || !state.correction || !correctionImage.naturalWidth) return;
   const area = $('.correction-canvas-area');
+  const areaStyle = getComputedStyle(area);
+  const shellStyle = getComputedStyle($('.correction-shell'));
+  const hint = $('.canvas-hint');
+  const hintStyle = getComputedStyle(hint);
   const ratio = correctionImage.naturalWidth / correctionImage.naturalHeight;
-  const mobile = window.innerWidth <= 600;
-  const maxWidth = area.clientWidth - (mobile ? 28 : 60);
-  const maxHeight = mobile ? window.innerHeight * .4 : area.clientHeight - 75;
-  const width = Math.max(260, Math.min(maxWidth, maxHeight * ratio));
+  const stacked = getComputedStyle($('.correction-body')).display === 'flex';
+  const maxWidth = area.clientWidth - parseFloat(areaStyle.paddingLeft) - parseFloat(areaStyle.paddingRight);
+  const pageChrome = $('.correction-header').offsetHeight + parseFloat(shellStyle.paddingTop) + parseFloat(shellStyle.paddingBottom);
+  const canvasChrome = parseFloat(areaStyle.paddingTop) + parseFloat(areaStyle.paddingBottom) + hint.offsetHeight + parseFloat(hintStyle.marginTop);
+  const maxHeight = stacked
+    ? correctionDialog.clientHeight * .45
+    : Math.max(240, correctionDialog.clientHeight - pageChrome - canvasChrome);
+  const width = Math.min(maxWidth, maxHeight * ratio);
+  if (width <= 0) return;
   correctionStage.style.width = `${width}px`;
   correctionStage.style.height = `${width / ratio}px`;
   updateCorrectionPoints();
+}
+
+function showCorrectionDialog() {
+  lockBackground();
+  if (document.documentElement.dataset.theme === 'museum') {
+    mainContent.inert = true;
+    correctionDialog.show();
+  } else {
+    correctionDialog.showModal();
+  }
+  correctionDialog.scrollTop = 0;
+  requestAnimationFrame(fitCorrectionStage);
 }
 
 async function initializeCorrectionFrames(photo) {
@@ -1666,9 +1745,7 @@ function openLabelCorrection() {
     await initializeLabelRegion(photo);
   };
   correctionImage.src = photo.src;
-  lockBackground();
-  correctionDialog.showModal();
-  requestAnimationFrame(fitCorrectionStage);
+  showCorrectionDialog();
 }
 
 function openCorrection() {
@@ -1690,7 +1767,9 @@ function openCorrection() {
     initialFrames: null,
   };
   $('#correctionWorkId').textContent = `WORK ${group.id}`;
-  $('#correctionTitle').textContent = '把现场照片，还原成作品。';
+  $('#correctionTitle').textContent = document.documentElement.dataset.theme === 'museum'
+    ? '把现场照片还原成画作。'
+    : '把现场照片，还原成作品。';
   $('#correctionPanelTitle').textContent = '四点透视校正';
   $('#correctionDescription').textContent = '保留作品，去掉墙面与拍摄角度。原片不会被修改。';
   $('#frameOption').hidden = false;
@@ -1705,9 +1784,7 @@ function openCorrection() {
     await initializeCorrectionFrames(photo);
   };
   correctionImage.src = photo.src;
-  lockBackground();
-  correctionDialog.showModal();
-  requestAnimationFrame(fitCorrectionStage);
+  showCorrectionDialog();
 }
 
 async function runOcr(group, photo, source = null) {
@@ -1849,12 +1926,14 @@ function warpPerspective(image, points) {
 }
 
 async function applyCorrection() {
-  if (!state.correction?.sourceImage) return;
+  const correction = state.correction;
+  if (!correction?.sourceImage) return;
   hideCorrectionLoupe();
   const button = $('#applyCorrection');
   button.disabled = true;
   $('#processingNote').textContent = '正在逐像素重建作品…';
   await new Promise((resolve) => setTimeout(resolve, 60));
+  if (!correctionDialog.open || state.correction !== correction) return;
   try {
     if (state.correction.mode === 'label') {
       const group = state.groups.find((item) => item.id === state.correction.groupId);
@@ -2125,7 +2204,11 @@ async function confirmBackupRestore() {
 
 document.addEventListener('click', async (event) => {
   const action = event.target.closest('[data-action]');
-  if (action) await switchView(action.dataset.action);
+  if (action?.dataset.action === 'darkroom') {
+    if (correctionDialog.open) return;
+    if (state.view !== 'organizer') await switchView('organizer');
+    openCorrection();
+  } else if (action) await switchView(action.dataset.action);
 });
 
 artworkGrid.addEventListener('click', (event) => {
@@ -2141,13 +2224,14 @@ $('#searchInput').addEventListener('input', () => {
   state.visibleCount = 30;
   renderLibrary();
 });
-document.querySelectorAll('[data-filter]').forEach((button) => button.addEventListener('click', () => {
+$('#authorFilters').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-filter]');
+  if (!button) return;
   state.filter = button.dataset.filter;
   state.page = 0;
   state.visibleCount = 30;
-  document.querySelectorAll('[data-filter]').forEach((item) => item.classList.toggle('is-active', item === button));
   renderLibrary();
-}));
+});
 document.querySelectorAll('[data-density]').forEach((button) => button.addEventListener('click', () => {
   state.density = Number(button.dataset.density);
   document.querySelectorAll('[data-density]').forEach((item) => item.classList.toggle('is-active', item === button));
@@ -2417,7 +2501,13 @@ inspector.addEventListener('input', (event) => {
 detailDialog.addEventListener('close', unlockBackground);
 evidenceDialog.addEventListener('close', unlockBackground);
 shareLabelDialog.addEventListener('close', unlockBackground);
-correctionDialog.addEventListener('close', unlockBackground);
+correctionDialog.addEventListener('close', () => {
+  if (!correctionDialog.open) mainContent.inert = false;
+  unlockBackground();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && correctionDialog.matches('[open]:not(:modal)')) correctionDialog.close();
+});
 backupDialog.addEventListener('close', unlockBackground);
 correctionDialog.addEventListener('close', hideCorrectionLoupe);
 detailDialog.addEventListener('click', async (event) => {
@@ -2508,6 +2598,11 @@ correctionStage.addEventListener('pointercancel', () => { dragCorner = null; hid
 $('#applyCorrection').addEventListener('click', applyCorrection);
 window.addEventListener('resize', fitCorrectionStage);
 window.addEventListener('resize', queueMasonryLayout);
+document.addEventListener('themechange', () => {
+  queueMasonryLayout();
+  requestAnimationFrame(fitCorrectionStage);
+  if (document.fonts) requestAnimationFrame(() => document.fonts.ready.then(queueMasonryLayout));
+});
 
 renderLibrary();
 restoration = restorePersistentState();
