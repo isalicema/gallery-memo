@@ -1,6 +1,6 @@
 # Gallery Memo · 看展备忘录
 
-[简体中文](README.md) · [Product tour and interactive demo](https://gallery-memo-landing.vercel.app/) · [Apache 2.0](LICENSE)
+[简体中文](README.md) · [Product tour and interactive demo](https://gallery.machiwhale.com/) · [Apache 2.0](LICENSE)
 
 **Turn the photos from a gallery visit into your own private art catalogue.**
 
@@ -23,7 +23,7 @@ You come home from an exhibition with hundreds of photos. The painting is tilted
 
 ## Try it and install it
 
-The [product tour](https://gallery-memo-landing.vercel.app/) offers sample artwork search, filters, and a before-and-after comparison. Run the app locally for photo import, the darkroom, and your own collection.
+The [product tour](https://gallery.machiwhale.com/) offers sample artwork search, filters, and a before-and-after comparison. Run the app locally for photo import, the darkroom, and your own collection.
 
 You need Node.js and npm. These steps were verified with Node.js 24.
 

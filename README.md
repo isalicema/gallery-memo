@@ -1,6 +1,6 @@
 # 看展备忘录 · Gallery Memo
 
-[English](README.en.md) · [产品介绍与页内演示](https://gallery-memo-landing.vercel.app/) · [Apache 2.0](LICENSE)
+[English](README.en.md) · [产品介绍与页内演示](https://gallery.machiwhale.com/) · [Apache 2.0](LICENSE)
 
 **把看展拍下的所有照片，整理成属于你的私人图录。**
 
@@ -23,7 +23,7 @@
 
 ## 试用与安装
 
-[产品介绍页](https://gallery-memo-landing.vercel.app/)可以直接体验示例作品的检索、筛选和校正前后对比。完整的导入、暗房和作品库在本地应用里运行。
+[产品介绍页](https://gallery.machiwhale.com/)可以直接体验示例作品的检索、筛选和校正前后对比。完整的导入、暗房和作品库在本地应用里运行。
 
 需要 Node.js 和 npm。以下步骤使用 Node.js 24 验证。
 
